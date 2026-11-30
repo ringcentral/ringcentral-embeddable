@@ -235,6 +235,34 @@ describe('conversation helpers', () => {
       }),
     ).toBeNull();
   });
+
+  it('returns null instead of throwing for anonymous or missing parties', () => {
+    // Anonymous voicemail: the inbound message has no `from` at all.
+    expect(
+      getConversationPhoneNumber({
+        type: 'VoiceMail',
+        direction: 'Inbound',
+        to: [{ phoneNumber: '+16505550100' }],
+      }),
+    ).toBeNull();
+    expect(
+      getConversationPhoneNumber({
+        direction: 'Inbound',
+        from: {},
+      }),
+    ).toBeNull();
+    expect(
+      getConversationPhoneNumber({
+        direction: 'Outbound',
+      }),
+    ).toBeNull();
+    expect(
+      getConversationPhoneNumber({
+        direction: 'Outbound',
+        to: [{}],
+      }),
+    ).toBeNull();
+  });
 });
 
 describe('browser utility helpers', () => {
