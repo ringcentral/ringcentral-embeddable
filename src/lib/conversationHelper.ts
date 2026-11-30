@@ -25,12 +25,16 @@ export function findExistedConversation(conversations, phoneNumber) {
   });
 }
 
+/**
+ * Returns the remote party's number of a conversation.
+ * Anonymous or blocked callers (e.g. an anonymous voicemail) have no `from`,
+ * so this returns null instead of throwing.
+ */
 export function getConversationPhoneNumber(conversation) {
   if (conversation.direction === 'Inbound') {
-    return conversation.from.phoneNumber || conversation.from.extensionNumber;
+    const from = conversation.from;
+    return from?.phoneNumber || from?.extensionNumber || null;
   }
-  if (conversation.to.length === 0) {
-    return null;
-  }
-  return conversation.to[0].phoneNumber || conversation.to[0].extensionNumber;
+  const to = conversation.to?.[0];
+  return to?.phoneNumber || to?.extensionNumber || null;
 }
