@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 
 import proxyActionTypes from '@ringcentral-integration/commons/lib/proxy/baseActionTypes';
 import { mergeEvents } from '@ringcentral-integration/commons/modules/ConferenceCall/lib';
+import { watch } from '@ringcentral-integration/core';
 import { setStagedState } from '@ringcentral-integration/core/lib/usm-redux/utils';
 
 import lockRefresh from '../../src/lib/lockRefresh';
@@ -17,6 +18,14 @@ jest.mock('@ringcentral/sdk', () => ({
     this.config = config;
   }),
 }));
+
+jest.mock('@ringcentral-integration/core', () => {
+  const actual = jest.requireActual('@ringcentral-integration/core');
+  return {
+    ...actual,
+    watch: jest.fn((...args) => actual.watch(...args)),
+  };
+});
 
 jest.mock('../../src/lib/lockRefresh', () => jest.fn((service) => ({
   locked: service,
@@ -157,6 +166,71 @@ describe('small module coverage', () => {
     });
     muted.play();
     expect(global.Audio).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears a stale merging flag only when no webphone session is left', () => {
+    const mergingPair = { fromSessionId: 's1', toSessionId: 's2' };
+    const conference = createConference();
+
+    conference._deps.webphone.sessions = [{ id: 's1' }];
+    conference._clearStaleMergingStatus();
+    expect(conference.isMerging).toBe(true);
+    expect(conference.mergingPair).toEqual(mergingPair);
+
+    conference._deps.webphone.sessions = [];
+    conference._clearStaleMergingStatus();
+    expect(conference.isMerging).toBe(false);
+    expect(conference.mergingPair).toEqual({});
+
+    const withoutSessions = createConference();
+    withoutSessions._clearStaleMergingStatus();
+    expect(withoutSessions.isMerging).toBe(false);
+
+    const notMerging = createConference({ isMerging: false });
+    const setIsMerging = jest.spyOn(notMerging, 'setIsMerging');
+    notMerging._clearStaleMergingStatus();
+    expect(setIsMerging).not.toHaveBeenCalled();
+    expect(notMerging.mergingPair).toEqual(mergingPair);
+  });
+
+  it('drops a merging flag restored from storage and watches webphone sessions', () => {
+    localStorage.setItem('conference-state-sync', JSON.stringify({
+      conferences: {},
+      conferenceCallStatus: 'idle',
+      currentConferenceId: null,
+      isMerging: true,
+      mergingPair: { fromSessionId: 's1', toSessionId: 's2' },
+    }));
+    const actualWatch = watch.getMockImplementation();
+    const watchSpy = watch.mockImplementation(() => () => {});
+    const conference = createConference({
+      _multipleTabsSupport: true,
+      isMerging: false,
+      mergingPair: {},
+    });
+    conference._deps.webphone.sessions = [];
+
+    conference.onInitOnce();
+
+    expect(conference.isMerging).toBe(false);
+    expect(conference.mergingPair).toEqual({});
+    const sessionCountWatcher = watchSpy.mock.calls.find(
+      ([, selector]) => selector() === 0,
+    );
+    expect(sessionCountWatcher).toBeDefined();
+
+    const [, selector, callback] = sessionCountWatcher;
+    conference.isMerging = true;
+    conference._deps.webphone.sessions = [{ id: 's1' }];
+    expect(selector()).toBe(1);
+    callback();
+    expect(conference.isMerging).toBe(true);
+
+    conference._deps.webphone.sessions = [];
+    callback();
+    expect(conference.isMerging).toBe(false);
+    watch.mockImplementation(actualWatch);
+    localStorage.removeItem('conference-state-sync');
   });
 
   it('syncs conference state through localStorage and handles multiple-tab requests', async () => {
