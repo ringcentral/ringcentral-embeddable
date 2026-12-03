@@ -16,13 +16,16 @@ import {
 
 import voicemailGreetingEndDetectorWorklet from './voicemail-greeting-end-detector.worklet.js';
 
-import type { VoicemailDropMediaHandle } from './VoicemailDrop.interface';
+import type {
+  VoicemailDropItem,
+  VoicemailDropMediaHandle,
+} from './VoicemailDrop.interface';
 import { voicemailDropStatus } from '../WebphoneV2/voicemailDropStatus';
 import type { VoicemailMessage } from './VoicemailDrop.interface';
 
 import { embeddableTrackEvents } from '../Analytics/embeddableTrackEvents';
 import type { AppFeatures as EmbeddableAppFeatures } from '../AppFeatures';
-
+import { VoicemailDropAgent } from '../VoicemailDropAgent';
 
 function isValidAudioUri(uri?: string) {
   if (!uri) {
@@ -50,6 +53,7 @@ export class VoicemailDrop extends RcModule {
     protected _storage: StoragePlugin,
     protected _appFeatures: AppFeatures,
     protected _toast: Toast,
+    protected _voicemailDropAgent: VoicemailDropAgent,
   ) {
     super();
     this._storage.enable(this);
@@ -78,8 +82,70 @@ export class VoicemailDrop extends RcModule {
     return [...this.voicemailMessages, ...this.externalVoicemailDropFiles];
   }
 
-  get hasVoicemailDropPermission() {
+  /** Local messages: uploaded by the user, or from a third-party service. */
+  get hasLocalVoicemailDropPermission(): boolean {
     return Boolean(this._embeddableAppFeatures.hasVoicemailDropPermission);
+  }
+
+  /** Cloud messages from the Voicemail Drop Agent service. */
+  get hasVoicemailDropAgentPermission(): boolean {
+    return this._voicemailDropAgent.enabled;
+  }
+
+  /** Either source is on: the settings page and the picker exist. */
+  get hasVoicemailDropPermission(): boolean {
+    return (
+      this.hasLocalVoicemailDropPermission ||
+      this.hasVoicemailDropAgentPermission
+    );
+  }
+
+  /**
+   * Whether a call can offer the drop action: local messages are on, or the
+   * agent service lists at least one message for the account.
+   */
+  get canDropVoicemailOnCall(): boolean {
+    return (
+      this.hasLocalVoicemailDropPermission ||
+      (this.hasVoicemailDropAgentPermission &&
+        this._voicemailDropAgent.targets.length > 0)
+    );
+  }
+
+  /** Local messages as picker entries. */
+  @computed((that: VoicemailDrop) => [
+    that.allMessages,
+    that.hasLocalVoicemailDropPermission,
+  ])
+  get localDropItems(): VoicemailDropItem[] {
+    if (!this.hasLocalVoicemailDropPermission) return [];
+    return this.allMessages.map(({ id, label }) => ({
+      key: `local:${id}`,
+      source: 'local' as const,
+      id,
+      label,
+    }));
+  }
+
+  /** Cloud messages from the agent service as picker entries. */
+  @computed((that: VoicemailDrop) => [
+    that._voicemailDropAgent.targets,
+    that.hasVoicemailDropAgentPermission,
+  ])
+  get agentDropItems(): VoicemailDropItem[] {
+    if (!this.hasVoicemailDropAgentPermission) return [];
+    return this._voicemailDropAgent.targets.map(({ messageId, label }) => ({
+      key: `agent:${messageId}`,
+      source: 'agent' as const,
+      id: messageId,
+      label,
+    }));
+  }
+
+  /** Every message a call can drop: cloud messages first, then local. */
+  @computed((that: VoicemailDrop) => [that.agentDropItems, that.localDropItems])
+  get dropItems(): VoicemailDropItem[] {
+    return [...this.agentDropItems, ...this.localDropItems];
   }
 
   setExternalVoicemailFetcher(fetcher: () => Promise<VoicemailMessage[]>) {
@@ -221,7 +287,9 @@ export class VoicemailDrop extends RcModule {
     const peerConnection = webphoneSession.rtcPeerConnection;
     const receiver = peerConnection
       .getReceivers()
-      .find((receiverItem: RTCRtpReceiver) => receiverItem.track?.kind === 'audio');
+      .find(
+        (receiverItem: RTCRtpReceiver) => receiverItem.track?.kind === 'audio',
+      );
     if (!receiver) {
       throw new Error('Receiver not found for the call session');
     }
@@ -333,7 +401,9 @@ export class VoicemailDrop extends RcModule {
     const peerConnection = webphoneSession.rtcPeerConnection;
     const receiver = peerConnection
       .getReceivers()
-      .find((receiverItem: RTCRtpReceiver) => receiverItem.track?.kind === 'audio');
+      .find(
+        (receiverItem: RTCRtpReceiver) => receiverItem.track?.kind === 'audio',
+      );
     if (!receiver) {
       return false;
     }

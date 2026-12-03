@@ -32,6 +32,12 @@ import { t } from './i18n';
 /** Voicemail drop is offered on outbound calls only, as on RingEX. */
 const INBOUND_CALL_TYPE = 'INBOUND';
 
+/** RingCX routes a RingEX extension as `<mainNumber>*<ext>@RC_EXT`. */
+const buildRingExDestination = (
+  mainNumber: string,
+  extensionNumber: string,
+): string => `${mainNumber}*${extensionNumber}@RC_EXT`;
+
 /**
  * CxVoicemailDrop module - drops a pre-recorded voicemail on a CX call
  *
@@ -40,6 +46,10 @@ const INBOUND_CALL_TYPE = 'INBOUND';
  * on that session and keeps it up for the next CX call. This module follows
  * the drop: it hangs up the CX call when the message ends, and puts the voice
  * channel back when the CX call ends (`plans/cx-voicemail-drop`).
+ *
+ * A cloud message from the Voicemail Drop Agent service is dropped instead by
+ * a cold transfer of the CX call to the message's RingEX extension: the agent
+ * is off the call at once (`plans/voicemail-drop-agent`, RingCX calls).
  */
 @injectable({
   name: 'CxVoicemailDrop',
@@ -75,6 +85,10 @@ class CxVoicemailDrop extends RcModule {
     this._host?.setVoicemailDropHandler((cxCallId, messageId) =>
       this.dropVoicemail(cxCallId, messageId),
     );
+    this._host?.setVoicemailDropAgentTransferHandler(
+      (cxCallId, extensionNumber) =>
+        this.transferToAgent(cxCallId, extensionNumber),
+    );
     // Call events only fire where the CX SDK runs, the server.
     this.cxPresence.onCallEnded((call) => {
       if (call?.session) {
@@ -98,25 +112,22 @@ class CxVoicemailDrop extends RcModule {
   }
 
   /**
-   * Whether a drop can be offered on this call: an outbound call with a live
-   * voice channel, which only the integrated softphone has, and a user
-   * allowed to drop voicemail.
+   * Whether a drop can be offered on this call: a live outbound call with no
+   * drop running, and a message source that works on it.
    */
   canDropVoicemail(cxCallId: string): boolean {
-    const call = this.cxPresence.callsMapping[cxCallId];
-    return Boolean(
-      this._host?.hasVoicemailDropPermission &&
-        this.webphone.cxOffhookSessionId &&
-        call &&
-        !call.endedCall &&
-        call.callType !== INBOUND_CALL_TYPE &&
-        !this.getDropStatus(cxCallId),
+    return (
+      this._isDroppableCall(cxCallId) &&
+      (this._canDropLocal() || this._canDropAgent())
     );
   }
 
-  /** Opens the host message picker for this call. */
+  /** Opens the host message picker for this call, with the sources it can drop. */
   async openPicker(cxCallId: string): Promise<void> {
-    await this._host?.openVoicemailDropForCxCall(cxCallId);
+    await this._host?.openVoicemailDropForCxCall(cxCallId, {
+      includeLocal: this._canDropLocal(),
+      includeAgent: this._canDropAgent(),
+    });
   }
 
   /** Closes the picker if it is open for this call. */
@@ -144,7 +155,11 @@ class CxVoicemailDrop extends RcModule {
   @delegate('server')
   async startDrop(cxCallId: string, messageId: string): Promise<boolean> {
     const offhookSessionId = this.webphone.cxOffhookSessionId;
-    if (!offhookSessionId || !this.canDropVoicemail(cxCallId)) {
+    if (
+      !offhookSessionId ||
+      !this._canDropLocal() ||
+      !this._isDroppableCall(cxCallId)
+    ) {
       return false;
     }
     const started = await this.webphone.dropVoicemailMessage(
@@ -159,6 +174,35 @@ class CxVoicemailDrop extends RcModule {
       });
     }
     return started;
+  }
+
+  /**
+   * Cold-transfers the CX call to a cloud message's RingEX extension. The host
+   * has checked the message and the service's readiness just before. RingCX
+   * then ends the agent's leg, and the agent dispositions the call as after
+   * any cold transfer.
+   *
+   * Runs on the server, where the CX SDK runs.
+   * @returns whether RingCX accepted the transfer
+   */
+  @delegate('server')
+  async transferToAgent(
+    cxCallId: string,
+    extensionNumber: string,
+  ): Promise<boolean> {
+    const mainNumber = this._host?.ringExMainNumber;
+    if (!mainNumber || !this._isDroppableCall(cxCallId)) {
+      return false;
+    }
+    try {
+      await this.cxClient.coldTransferCall({
+        dialDest: buildRingExDestination(mainNumber, extensionNumber),
+      });
+      return true;
+    } catch (error) {
+      this.logger.warn('CX voicemail drop agent transfer failed', error);
+      return false;
+    }
   }
 
   /**
@@ -200,6 +244,39 @@ class CxVoicemailDrop extends RcModule {
       return;
     }
     this.drops[cxCallId] = { ...drop, status, startedAt };
+  }
+
+  /** A live outbound call with no drop running. */
+  private _isDroppableCall(cxCallId: string): boolean {
+    const call = this.cxPresence.callsMapping[cxCallId];
+    return Boolean(
+      call &&
+        !call.endedCall &&
+        call.callType !== INBOUND_CALL_TYPE &&
+        !this.getDropStatus(cxCallId),
+    );
+  }
+
+  /**
+   * Local messages play on the voice channel, which only the integrated
+   * softphone has.
+   */
+  private _canDropLocal(): boolean {
+    return Boolean(
+      this._host?.hasVoicemailDropPermission &&
+        this.webphone.cxOffhookSessionId,
+    );
+  }
+
+  /**
+   * Cloud messages need the service to list some, and the RingEX main number
+   * to address their extensions from RingCX. Any CX voice connection works:
+   * the transfer needs no local audio.
+   */
+  private _canDropAgent(): boolean {
+    return Boolean(
+      this._host?.hasVoicemailDropAgentTargets && this._host.ringExMainNumber,
+    );
   }
 
   private _findCallIdBySession(sessionId?: string): string | null {

@@ -7,6 +7,7 @@ import { PageHeader } from '@ringcentral-integration/next-widgets/components';
 import {
   AddVoicemailMd,
   EditMd,
+  RefreshMd,
   TrashMd,
   VoicemailMd,
 } from '@ringcentral/spring-icon';
@@ -29,25 +30,35 @@ import {
 import React, { useEffect, useState } from 'react';
 
 import type { VoicemailMessage } from '../../services/VoicemailDrop/VoicemailDrop.interface';
+import type {
+  VoicemailDropAgentStatus,
+  VoicemailDropAgentTarget,
+} from '../../services/VoicemailDropAgent';
 import { useSideWidgetTabsShown } from '../SideWidgetView/useSideWidgetTabsShown';
 import i18n from '../VoicemailDropView/i18n';
+import { VoicemailDropSourceTag } from '../VoicemailDropView/VoicemailDropSourceTag';
 
 import { AudioPreview } from './AudioPreview';
+import { CloudMessageRow } from './CloudMessageRow';
 import { VoicemailDropMessageEditor } from './VoicemailDropMessageEditor';
 import { VOICEMAIL_DROP_LIMITS } from './VoicemailDropSettings.constants';
 
 const NEW_MESSAGE_ID = '__new_voicemail_message__';
+const NO_AGENT_TARGETS: VoicemailDropAgentTarget[] = [];
+const resolveNothing = (): Promise<void> => Promise.resolve();
 
 function MessageRow({
   message,
   external,
   externalServiceName,
+  showSourceTag,
   onEdit,
   onDelete,
 }: {
   message: VoicemailMessage;
   external: boolean;
   externalServiceName: string | null;
+  showSourceTag: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -70,6 +81,7 @@ function MessageRow({
               secondary: 'truncate',
             }}
           />
+          {showSourceTag ? <VoicemailDropSourceTag source="local" /> : null}
           {!external ? (
             <div className="flex flex-none items-center">
               <IconButton
@@ -114,6 +126,12 @@ export function VoicemailDropSettingsPanel({
   onLoad,
   onSave,
   onSilenceDurationChange,
+  localEnabled = true,
+  agentEnabled = false,
+  agentTargets = NO_AGENT_TARGETS,
+  agentStatus = 'idle',
+  onLoadAgent = resolveNothing,
+  onRefreshAgent = resolveNothing,
 }: {
   messages: VoicemailMessage[];
   externalMessages: VoicemailMessage[];
@@ -124,6 +142,14 @@ export function VoicemailDropSettingsPanel({
   onLoad: () => Promise<void>;
   onSave: (message: VoicemailMessage) => void;
   onSilenceDurationChange: (duration: number) => void;
+  /** Local messages are on: they show and can be edited. */
+  localEnabled?: boolean;
+  /** Cloud messages from the Voicemail Drop Agent service are on. */
+  agentEnabled?: boolean;
+  agentTargets?: VoicemailDropAgentTarget[];
+  agentStatus?: VoicemailDropAgentStatus;
+  onLoadAgent?: () => Promise<void>;
+  onRefreshAgent?: () => Promise<void>;
 }) {
   const { t } = useLocale(i18n);
   const tabsShown = useSideWidgetTabsShown();
@@ -145,6 +171,12 @@ export function VoicemailDropSettingsPanel({
       mounted = false;
     };
   }, [onLoad]);
+
+  useEffect(() => {
+    if (agentEnabled) {
+      void onLoadAgent();
+    }
+  }, [agentEnabled, onLoadAgent]);
 
   useEffect(() => {
     setSilenceDuration(noBeepSilenceDuration);
@@ -169,10 +201,16 @@ export function VoicemailDropSettingsPanel({
     );
   }
 
-  const allMessages = [
-    ...messages.map((message) => ({ external: false, message })),
-    ...externalMessages.map((message) => ({ external: true, message })),
-  ];
+  // Messages kept from an earlier local setup stay hidden when it is off.
+  const allMessages = localEnabled
+    ? [
+        ...messages.map((message) => ({ external: false, message })),
+        ...externalMessages.map((message) => ({ external: true, message })),
+      ]
+    : [];
+  const cloudTargets = agentEnabled ? agentTargets : [];
+  const showSourceTag = localEnabled && agentEnabled;
+  const hasMessages = cloudTargets.length + allMessages.length > 0;
   const reachedMessageLimit =
     messages.length >= VOICEMAIL_DROP_LIMITS.maxMessages;
 
@@ -195,15 +233,38 @@ export function VoicemailDropSettingsPanel({
             <Alert severity="error">{t('loadFailed')}</Alert>
           </div>
         ) : null}
+        {agentEnabled && agentStatus === 'failed' ? (
+          <div className="mb-4 px-4">
+            <Alert severity="error">{t('agentLoadFailed')}</Alert>
+          </div>
+        ) : null}
+        {agentEnabled && agentStatus === 'unavailable' ? (
+          <div className="mb-4 px-4">
+            <Alert severity="info">{t('cloudNotSetUp')}</Alert>
+          </div>
+        ) : null}
         <section aria-labelledby="voicemail-messages-label">
           <div className="px-4">
-            <Text
-              id="voicemail-messages-label"
-              component="h2"
-              className="typography-labelSemiBold text-neutral-b0"
-            >
-              {t('prerecordedMessages')}
-            </Text>
+            <div className="flex items-center justify-between gap-2">
+              <Text
+                id="voicemail-messages-label"
+                component="h2"
+                className="typography-labelSemiBold text-neutral-b0"
+              >
+                {t('prerecordedMessages')}
+              </Text>
+              {agentEnabled ? (
+                <IconButton
+                  variant="icon"
+                  color="secondary"
+                  size="small"
+                  symbol={RefreshMd}
+                  data-sign="voicemailDropRefreshCloud"
+                  TooltipProps={{ title: t('refreshCloudMessages') }}
+                  onClick={() => void onRefreshAgent()}
+                />
+              ) : null}
+            </div>
             <Text
               component="p"
               className="typography-descriptor mt-1 text-neutral-b2"
@@ -211,86 +272,110 @@ export function VoicemailDropSettingsPanel({
               {t('settingsInfo')}
             </Text>
           </div>
-          {allMessages.length === 0 ? (
+          {!hasMessages ? (
             <div className="flex min-h-40 items-center justify-center px-4">
               <EmptyState
                 icon={VoicemailMd}
                 title={t('noMessages')}
-                description={t('noMessagesDescription')}
+                description={t(
+                  localEnabled
+                    ? 'noMessagesDescription'
+                    : 'noCloudMessagesDescription',
+                )}
               />
             </div>
           ) : (
             <List className="mt-2" aria-label={t('prerecordedMessages')}>
+              {cloudTargets.map((target) => (
+                <CloudMessageRow
+                  key={`agent-${target.messageId}`}
+                  target={target}
+                  showSourceTag={showSourceTag}
+                />
+              ))}
               {allMessages.map(({ external, message }) => (
                 <MessageRow
                   key={`${external ? 'external' : 'local'}-${message.id}`}
                   message={message}
                   external={external}
                   externalServiceName={externalServiceName}
+                  showSourceTag={showSourceTag}
                   onEdit={() => setEditingMessageId(message.id)}
                   onDelete={() => setDeleteTarget(message)}
                 />
               ))}
             </List>
           )}
-          <div className="mt-3 px-4">
-            <Button
-              fullWidth
-              variant="outlined"
-              startIcon={AddVoicemailMd}
-              disabled={reachedMessageLimit}
-              focusableWhenDisabled
-              TooltipProps={
-                reachedMessageLimit
-                  ? {
-                      title: t('maxMessages', {
-                        count: VOICEMAIL_DROP_LIMITS.maxMessages,
-                      }),
-                    }
-                  : undefined
-              }
-              onClick={() => setEditingMessageId(NEW_MESSAGE_ID)}
-            >
-              {t('addMessage')}
-            </Button>
-          </div>
+          {localEnabled ? (
+            <div className="mt-3 px-4">
+              <Button
+                fullWidth
+                variant="outlined"
+                startIcon={AddVoicemailMd}
+                disabled={reachedMessageLimit}
+                focusableWhenDisabled
+                TooltipProps={
+                  reachedMessageLimit
+                    ? {
+                        title: t('maxMessages', {
+                          count: VOICEMAIL_DROP_LIMITS.maxMessages,
+                        }),
+                      }
+                    : undefined
+                }
+                onClick={() => setEditingMessageId(NEW_MESSAGE_ID)}
+              >
+                {t('addMessage')}
+              </Button>
+            </div>
+          ) : null}
         </section>
-        <section
-          className="mt-8 px-4"
-          aria-labelledby="voicemail-silence-label"
-        >
-          {/* The value sits beside the label: a value label on the thumb
-              would cover the label above it. */}
-          <div className="flex items-center justify-between gap-2">
-            <FormLabel id="voicemail-silence-label">
-              {t('silenceDuration')}
-            </FormLabel>
-            <Text
-              component="span"
-              className="typography-descriptor shrink-0 text-neutral-b1"
-            >
-              {t('seconds', { count: silenceDuration })}
-            </Text>
-          </div>
-          <Slider
-            className="mt-2"
+        {localEnabled ? (
+          <section
+            className="mt-8 px-4"
             aria-labelledby="voicemail-silence-label"
-            min={2}
-            max={8}
-            step={1}
-            marks
-            value={silenceDuration}
-            getAriaValueText={(value) => t('seconds', { count: value })}
-            onChange={(_, value) => setSilenceDuration(value)}
-            onChangeCommitted={(_, value) => onSilenceDurationChange(value)}
-          />
-          <Text
-            component="p"
-            className="typography-descriptor mt-2 text-neutral-b2"
           >
-            {t('silenceDurationDescription')}
-          </Text>
-        </section>
+            {/* The value sits beside the label: a value label on the thumb
+              would cover the label above it. */}
+            <div className="flex items-center justify-between gap-2">
+              <FormLabel id="voicemail-silence-label">
+                {t('silenceDuration')}
+              </FormLabel>
+              <Text
+                component="span"
+                className="typography-descriptor shrink-0 text-neutral-b1"
+              >
+                {t('seconds', { count: silenceDuration })}
+              </Text>
+            </div>
+            <Slider
+              className="mt-2"
+              aria-labelledby="voicemail-silence-label"
+              min={2}
+              max={8}
+              step={1}
+              marks
+              value={silenceDuration}
+              getAriaValueText={(value) => t('seconds', { count: value })}
+              onChange={(_, value) => setSilenceDuration(value)}
+              onChangeCommitted={(_, value) => onSilenceDurationChange(value)}
+            />
+            <Text
+              component="p"
+              className="typography-descriptor mt-2 text-neutral-b2"
+            >
+              {t('silenceDurationDescription')}
+            </Text>
+            {agentEnabled ? (
+              <Text
+                component="p"
+                className="typography-descriptor mt-1 text-neutral-b2"
+              >
+                {t('silenceDurationLocalOnly')}
+              </Text>
+            ) : null}
+          </section>
+        ) : null}
       </div>
       <AppFooterNav />
       <Dialog

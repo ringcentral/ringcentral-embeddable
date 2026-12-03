@@ -15,6 +15,7 @@ export const embeddableTrackEvents = {
   updateCallQueuePresence: "Update call queue presence",
   openVoicemailDrop: "Open voicemail drop",
   dropVoicemailMessage: "Drop voicemail message",
+  voicemailDropAgentTransfer: "Voicemail drop: agent transfer",
   voicemailDropCompleted: "Voicemail drop completed",
   voicemailDropFailed: "Voicemail drop failed",
   saveVoicemailDropMessage: "Save voicemail drop message",

@@ -107,7 +107,7 @@ function createCallControlView() {
     {}, // root
     {}, // syncTabView
     {}, // audioCardView
-    { hasVoicemailDropPermission: false },
+    { canDropVoicemailOnCall: false },
     webphone,
     {}, // voicemailDropView
     smartNotes,

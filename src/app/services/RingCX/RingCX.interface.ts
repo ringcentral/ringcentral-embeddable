@@ -75,10 +75,24 @@ export interface CxHostIntegration {
    * so a CX call does not inherit it.
    */
   dismissExCallUiForCxCall(): void;
-  /** Whether the user may drop pre-recorded voicemail messages. */
+  /** Whether the user may drop local pre-recorded voicemail messages. */
   readonly hasVoicemailDropPermission: boolean;
+  /**
+   * Whether the Voicemail Drop Agent service lists cloud messages for the
+   * user's RingEX account. A CX call drops one by a cold transfer to its
+   * extension.
+   */
+  readonly hasVoicemailDropAgentTargets: boolean;
+  /**
+   * The RingEX account's main number in E.164, which a CX transfer to a
+   * RingEX extension needs (`<mainNumber>*<ext>@RC_EXT`). Null when unknown.
+   */
+  readonly ringExMainNumber: string | null;
   /** Open the host voicemail-drop picker for a CX call. */
-  openVoicemailDropForCxCall(cxCallId: string): Promise<void>;
+  openVoicemailDropForCxCall(
+    cxCallId: string,
+    options?: CxVoicemailDropPickerOptions,
+  ): Promise<void>;
   /** Close the picker if it is open for this CX call. */
   closeVoicemailDropForCxCall(cxCallId: string): Promise<void>;
   /**
@@ -88,6 +102,23 @@ export interface CxHostIntegration {
   setVoicemailDropHandler(
     handler: (cxCallId: string, messageId: string) => Promise<boolean>,
   ): void;
+  /**
+   * Hand CX calls to the agent service through `handler`, which cold-transfers
+   * the call to a RingEX extension and resolves to whether RingCX accepted it.
+   * The host checks the message and the service's readiness first. Per port,
+   * as {@link setVoicemailDropHandler}.
+   */
+  setVoicemailDropAgentTransferHandler(
+    handler: (cxCallId: string, extensionNumber: string) => Promise<boolean>,
+  ): void;
+}
+
+/** Which messages the picker offers for a CX call. */
+export interface CxVoicemailDropPickerOptions {
+  /** Local messages: they play on the offhook session, which must exist. */
+  readonly includeLocal?: boolean;
+  /** Cloud messages from the Voicemail Drop Agent service. */
+  readonly includeAgent?: boolean;
 }
 
 export interface CxRuntimeOptions {

@@ -231,6 +231,7 @@ import {
   AudioInit,
   NoiseReduction,
   VoicemailDrop,
+  VoicemailDropAgent,
   ActiveCallControl as ActiveCallControlV2,
   Call as CallV2,
   CallMonitor as CallMonitorV2,
@@ -340,6 +341,8 @@ interface CreateAppEntryOptions<T extends typeof createSharedApp>
   enableSideWidget?: boolean;
   showSignUpButton?: boolean;
   enableVoicemailDrop?: boolean;
+  /** Add the account's messages from the Voicemail Drop Agent service. */
+  enableVoicemailDropAgent?: boolean;
   enableSMSTemplate?: boolean;
   enableSharedMessages?: boolean;
   /** `browser`, `jupiter`, `softphone`, or `ringout` for a first login. */
@@ -388,6 +391,7 @@ export const getAppConfig = <T extends typeof createSharedApp>({
   enableSideWidget = false,
   showSignUpButton = false,
   enableVoicemailDrop = false,
+  enableVoicemailDropAgent = false,
   enableSMSTemplate = false,
   enableSharedMessages = false,
   defaultCallWith,
@@ -498,6 +502,7 @@ export const getAppConfig = <T extends typeof createSharedApp>({
       WebphoneAlerting,
       AudioInit,
       NoiseReduction,
+      VoicemailDropAgent,
       VoicemailDrop,
       {
         provide: CallingSettings,
@@ -1090,6 +1095,7 @@ export const getAppConfig = <T extends typeof createSharedApp>({
           RingCX: enableRingCX,
           SmartNote: enableSmartNote,
           VoicemailDrop: enableVoicemailDrop,
+          VoicemailDropAgent: enableVoicemailDropAgent,
           SMSTemplate: enableSMSTemplate,
           SharedMessages: enableSharedMessages,
         } satisfies EmbeddableFeatureConfiguration,
@@ -1149,6 +1155,7 @@ export const getAppConfig = <T extends typeof createSharedApp>({
           ringCX: RingCX,
           voicemailDrop: VoicemailDrop,
           voicemailDropView: VoicemailDropView,
+          accountInfo: AccountInfo,
         ): CxHostIntegration => ({
           get isCallIdle() {
             return call.isIdle;
@@ -1163,18 +1170,36 @@ export const getAppConfig = <T extends typeof createSharedApp>({
           dismissExCallUiForCxCall: () => {
             adapter.dismissExCallUiForCxCall();
           },
+          // Local messages; cloud messages are reported separately because
+          // a CX call drops them by a cold transfer instead.
           get hasVoicemailDropPermission() {
-            return voicemailDrop.hasVoicemailDropPermission;
+            return voicemailDrop.hasLocalVoicemailDropPermission;
           },
-          openVoicemailDropForCxCall: (cxCallId: string) =>
-            voicemailDropView.openForCxCall(cxCallId),
+          get hasVoicemailDropAgentTargets() {
+            return voicemailDrop.agentDropItems.length > 0;
+          },
+          get ringExMainNumber() {
+            return accountInfo.mainCompanyNumber || null;
+          },
+          openVoicemailDropForCxCall: (cxCallId, options) =>
+            voicemailDropView.openForCxCall(cxCallId, options),
           closeVoicemailDropForCxCall: (cxCallId: string) =>
             voicemailDropView.closeForCxCall(cxCallId),
           setVoicemailDropHandler: (handler) => {
             voicemailDropView.setCxDropHandler(handler);
           },
+          setVoicemailDropAgentTransferHandler: (handler) => {
+            voicemailDropView.setCxAgentTransferHandler(handler);
+          },
         }),
-        deps: [Adapter, Call, RingCX, VoicemailDrop, VoicemailDropView],
+        deps: [
+          Adapter,
+          Call,
+          RingCX,
+          VoicemailDrop,
+          VoicemailDropView,
+          AccountInfo,
+        ],
       },
       {
         provide: 'SmsConversationsOptions',

@@ -193,6 +193,10 @@ export class AppFeatures extends AppFeaturesBase<EmbeddableFeatureConfiguration>
     return this.config.VoicemailDrop;
   }
 
+  get hasVoicemailDropAgentPermission() {
+    return this.config.VoicemailDropAgent;
+  }
+
   get hasHUDPermission() {
     return (
       this.appScopes.indexOf('ReadPresence') > -1 &&

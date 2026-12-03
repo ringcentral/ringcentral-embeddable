@@ -14,16 +14,26 @@ import {
 } from '@ringcentral/spring-ui';
 import React, { useEffect, useRef, useState } from 'react';
 
-import type { VoicemailMessage } from '../../services/VoicemailDrop/VoicemailDrop.interface';
+import type { VoicemailDropItem } from '../../services/VoicemailDrop/VoicemailDrop.interface';
 import { SideWidgetPageHeader } from '../SideWidgetView/SideWidgetPageHeader';
 
+import { VoicemailDropSourceTag } from './VoicemailDropSourceTag';
 import i18n from './i18n';
 
-type PickerError = 'dropFailed' | 'loadFailed';
+/** Why a drop did not start, as the picker words it. */
+export type VoicemailDropFailure =
+  | 'dropFailed'
+  | 'agentNotReady'
+  | 'agentMessageUnavailable';
+
+type PickerError = VoicemailDropFailure | 'loadFailed';
 
 export function VoicemailDropPanel({
   forCxCall = false,
-  messages,
+  items,
+  showSourceTag = false,
+  agentLoadFailed = false,
+  canCreateMessages = true,
   onClose,
   onDrop,
   onLoad,
@@ -31,16 +41,20 @@ export function VoicemailDropPanel({
 }: {
   /** The picker drops on a RingCX call, which has its own hint and tag. */
   forCxCall?: boolean;
-  messages: VoicemailMessage[];
+  items: VoicemailDropItem[];
+  /** Tag each message Cloud or Local: both sources are offered. */
+  showSourceTag?: boolean;
+  /** The cloud messages could not be loaded; local ones still drop. */
+  agentLoadFailed?: boolean;
+  /** The rep can add messages in Settings (local messages are on). */
+  canCreateMessages?: boolean;
   onClose: () => void;
-  onDrop: (messageId: string) => Promise<boolean>;
+  onDrop: (item: VoicemailDropItem) => Promise<VoicemailDropFailure | null>;
   onLoad: () => Promise<void>;
   showCloseButton: boolean;
 }) {
   const { t } = useLocale(i18n);
-  const [droppingMessageId, setDroppingMessageId] = useState<string | null>(
-    null,
-  );
+  const [droppingKey, setDroppingKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<PickerError | null>(null);
   const mountedRef = useRef(true);
@@ -65,13 +79,13 @@ export function VoicemailDropPanel({
     };
   }, [onLoad]);
 
-  const dropMessage = async (messageId: string): Promise<void> => {
+  const dropMessage = async (item: VoicemailDropItem): Promise<void> => {
     setError(null);
-    setDroppingMessageId(messageId);
+    setDroppingKey(item.key);
     try {
-      const dropped = await onDrop(messageId);
-      if (!dropped && mountedRef.current) {
-        setError('dropFailed');
+      const failure = await onDrop(item);
+      if (failure && mountedRef.current) {
+        setError(failure);
       }
     } catch {
       if (mountedRef.current) {
@@ -79,7 +93,7 @@ export function VoicemailDropPanel({
       }
     } finally {
       if (mountedRef.current) {
-        setDroppingMessageId(null);
+        setDroppingKey(null);
       }
     }
   };
@@ -129,23 +143,32 @@ export function VoicemailDropPanel({
               {t(error)}
             </Alert>
           ) : null}
+          {agentLoadFailed ? (
+            <Alert severity="warning" className="mt-3">
+              {t('agentLoadFailed')}
+            </Alert>
+          ) : null}
         </div>
-        {loading && messages.length === 0 ? (
+        {loading && items.length === 0 ? (
           <div className="flex min-h-32 items-center justify-center">
             <CircularProgressIndicator size="medium" />
           </div>
-        ) : messages.length === 0 ? (
+        ) : items.length === 0 ? (
           <div className="flex min-h-48 items-center justify-center">
             <EmptyState
               icon={VoicemailMd}
               title={t('noMessages')}
-              description={t('noMessagesDescription')}
+              description={t(
+                canCreateMessages
+                  ? 'noMessagesDescription'
+                  : 'noCloudMessagesDescription',
+              )}
             />
           </div>
         ) : (
           <List aria-label={t('prerecordedMessages')}>
-            {messages.map((message) => (
-              <ListItem key={message.id} size="small">
+            {items.map((item) => (
+              <ListItem key={item.key} size="small">
                 <Icon
                   symbol={VoicemailMd}
                   size="medium"
@@ -153,21 +176,33 @@ export function VoicemailDropPanel({
                   aria-hidden
                 />
                 <ListItemText
-                  primary={message.label}
+                  primary={item.label}
                   classes={{ root: 'min-w-0', primary: 'truncate' }}
                 />
-                <Button
-                  variant="outlined"
-                  color="primary"
-                  size="small"
-                  className="shrink-0"
-                  disabled={droppingMessageId !== null}
-                  data-sign={`voicemailDrop-${message.id}`}
-                  aria-label={t('dropMessage', { name: message.label })}
-                  onClick={() => void dropMessage(message.id)}
-                >
-                  {t('drop')}
-                </Button>
+                {/* The list item spaces its own children only around the
+                    text, so the tag and the button get their own gap. */}
+                <div className="flex shrink-0 items-center gap-2">
+                  {showSourceTag ? (
+                    <VoicemailDropSourceTag source={item.source} />
+                  ) : null}
+                  <Button
+                    variant="outlined"
+                    color="primary"
+                    size="small"
+                    className="shrink-0"
+                    disabled={droppingKey !== null}
+                    data-sign={
+                      // Local keeps its existing sign for automation.
+                      item.source === 'agent'
+                        ? `voicemailDrop-agent-${item.id}`
+                        : `voicemailDrop-${item.id}`
+                    }
+                    aria-label={t('dropMessage', { name: item.label })}
+                    onClick={() => void dropMessage(item)}
+                  >
+                    {t('drop')}
+                  </Button>
+                </div>
               </ListItem>
             ))}
           </List>

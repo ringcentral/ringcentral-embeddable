@@ -11,12 +11,14 @@ function createVoicemailDrop(overrides = {}) {
     storage: { enable: jest.fn() },
     appFeatures: { hasVoicemailDropPermission: true },
     toast: { warning: jest.fn() },
+    voicemailDropAgent: { enabled: false, targets: [] },
     ...overrides,
   };
   const service = new VoicemailDrop(
     dependencies.storage,
     dependencies.appFeatures,
     dependencies.toast,
+    dependencies.voicemailDropAgent,
   );
   return { dependencies, service };
 }
@@ -80,6 +82,70 @@ function createAudioContext() {
 }
 
 describe('VoicemailDrop service', () => {
+  describe('message sources', () => {
+    const cloudTarget = { messageId: 'cloud-1', label: 'Cloud', extensionNumber: '8001' };
+
+    function createWithSources({ local, agent, targets = [cloudTarget] }) {
+      const { service } = createVoicemailDrop({
+        appFeatures: { hasVoicemailDropPermission: local },
+        voicemailDropAgent: { enabled: agent, targets },
+      });
+      service.voicemailMessages = [
+        { id: 'local-1', label: 'Mine', file: 'data:audio/mpeg;base64,one', fileName: 'a.mp3' },
+      ];
+      service.externalVoicemailDropFiles = [
+        { id: 'crm-1', label: 'From CRM', uri: 'https://example.com/a.mp3' },
+      ];
+      return service;
+    }
+
+    test('lists cloud messages first, then local and external ones, keyed by source', () => {
+      const service = createWithSources({ local: true, agent: true });
+      expect(service.dropItems).toEqual([
+        { key: 'agent:cloud-1', source: 'agent', id: 'cloud-1', label: 'Cloud' },
+        { key: 'local:local-1', source: 'local', id: 'local-1', label: 'Mine' },
+        { key: 'local:crm-1', source: 'local', id: 'crm-1', label: 'From CRM' },
+      ]);
+      expect(service.localDropItems.map(({ key }) => key)).toEqual([
+        'local:local-1',
+        'local:crm-1',
+      ]);
+      expect(service.agentDropItems.map(({ key }) => key)).toEqual(['agent:cloud-1']);
+    });
+
+    test('offers only the sources that are on', () => {
+      const cloudOnly = createWithSources({ local: false, agent: true });
+      expect(cloudOnly.dropItems.map(({ key }) => key)).toEqual(['agent:cloud-1']);
+      expect(cloudOnly.localDropItems).toEqual([]);
+      expect(createWithSources({ local: true, agent: false }).agentDropItems).toEqual([]);
+
+      const localOnly = createWithSources({ local: true, agent: false });
+      expect(localOnly.dropItems.map(({ source }) => source)).toEqual(['local', 'local']);
+    });
+
+    test.each([
+      // local, agent, cloud targets, settings page, drop action on a call
+      [false, false, 1, false, false],
+      [true, false, 0, true, true],
+      [false, true, 0, true, false],
+      [false, true, 1, true, true],
+      [true, true, 0, true, true],
+    ])(
+      'local %s, agent %s with %i cloud messages: settings %s, call action %s',
+      (local, agent, targetCount, settings, callAction) => {
+        const service = createWithSources({
+          local,
+          agent,
+          targets: targetCount ? [cloudTarget] : [],
+        });
+        expect(service.hasLocalVoicemailDropPermission).toBe(local);
+        expect(service.hasVoicemailDropAgentPermission).toBe(agent);
+        expect(service.hasVoicemailDropPermission).toBe(settings);
+        expect(service.canDropVoicemailOnCall).toBe(callAction);
+      },
+    );
+  });
+
   beforeEach(() => {
     global.fetch = jest.fn(async () => ({
       arrayBuffer: async () => new ArrayBuffer(8),

@@ -1,4 +1,5 @@
 module.exports = {
+  CloudMd: "CloudMd",
   AddVoicemailMd: "AddVoicemailMd",
   AppsMd: "AppsMd",
   ArrowLeftMd: "ArrowLeftMd",

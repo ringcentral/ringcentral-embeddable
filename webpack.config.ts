@@ -21,6 +21,12 @@ const DEFAULT_AGENT_SCRIPT_PAGE_URL =
   'https://cdn.labs.ringcentral.com/ringcx-embeddable/agent-script/0.0.2/index.html';
 const DEFAULT_SMART_NOTES_MFE_URI =
   'https://cdn.labs.ringcentral.com/smart-note-plugin/0.0.1/remoteEntry.js';
+// The Voicemail Drop Agent service. Set at build time only: developers cannot
+// point Embeddable at another service.
+const DEFAULT_VOICEMAIL_DROP_AGENT_SERVER =
+  'https://voicemail-agent-admin.labs.ringcentral.com';
+const DEFAULT_VOICEMAIL_DROP_AGENT_READINESS_URL =
+  'https://voicemail-drop-agent.labs.ringcentral.com/v1/readiness';
 const RINGCX_AGENT_SDK_ASSET = /[\\/]assets[\\/]ringcx[\\/]agentLibrary\.js$/;
 
 const readEnv = (...names: string[]) => {
@@ -222,6 +228,14 @@ export const getWebpackConfig = (
         ),
         'process.env.SMART_NOTES_MFE_URI': toDefineValue(
           getSmartNotesMfeUri(options),
+        ),
+        'process.env.VOICEMAIL_DROP_AGENT_SERVER': toDefineValue(
+          readEnv('VOICEMAIL_DROP_AGENT_SERVER') ||
+            DEFAULT_VOICEMAIL_DROP_AGENT_SERVER,
+        ),
+        'process.env.VOICEMAIL_DROP_AGENT_READINESS_URL': toDefineValue(
+          readEnv('VOICEMAIL_DROP_AGENT_READINESS_URL') ||
+            DEFAULT_VOICEMAIL_DROP_AGENT_READINESS_URL,
         ),
       }),
     ],
