@@ -390,8 +390,10 @@ export class VoicemailDropView extends RcViewModule {
    * as the agent's status, so local messages still drop.
    */
   private async _loadMessages(): Promise<void> {
+    // A cloud failure shows as the agent's status, never as the external
+    // files' load error.
     const agentLoad = this._showsAgentMessages()
-      ? this._voicemailDropAgent.fetchTargetsIfStale()
+      ? this._voicemailDropAgent.fetchTargetsIfStale().catch(() => undefined)
       : Promise.resolve();
     await Promise.all([
       this._voicemailDrop.fetchExternalVoicemailDropFiles(),

@@ -314,6 +314,16 @@ describe('VoicemailDropView', () => {
     expect(cloudOnly.dependencies.sideWidgetView.openContent).not.toHaveBeenCalled();
   });
 
+  test('does not report a cloud load failure as an external-file failure', async () => {
+    const { dependencies, view } = createView();
+    dependencies.voicemailDropAgent.fetchTargetsIfStale.mockRejectedValue(
+      new Error('transport timed out'),
+    );
+    view.open('session');
+
+    await expect(view._loadMessages()).resolves.toBeUndefined();
+  });
+
   test('loads external messages and clears session state on tab close', async () => {
     const { dependencies, getContentConfig, view } = createView();
     view.open('session');

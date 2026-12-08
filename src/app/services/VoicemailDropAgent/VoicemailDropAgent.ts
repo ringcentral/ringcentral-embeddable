@@ -22,6 +22,7 @@ import type {
 } from './VoicemailDropAgent.interface';
 import {
   checkReadiness,
+  LIST_TIMEOUT_MS,
   parseDropTargetList,
   parseMaxAgeMs,
 } from './voicemailDropAgentHelper';
@@ -205,8 +206,10 @@ export class VoicemailDropAgent extends RcModule {
   }
 
   private async _loadTargets(): Promise<void> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LIST_TIMEOUT_MS);
     try {
-      const response = await this._requestTargets();
+      const response = await this._requestTargets(controller.signal);
       if (!response.ok) {
         this.logger.warn('Voicemail drop agent list failed', {
           status: response.status,
@@ -221,6 +224,8 @@ export class VoicemailDropAgent extends RcModule {
         error: error instanceof Error ? error.name : 'unknown',
       });
       this._keepOrFail();
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -238,13 +243,14 @@ export class VoicemailDropAgent extends RcModule {
    * service is not retried: it means the service rejects this token, e.g. one
    * from another RingCentral environment, and a refresh would not help.
    */
-  private async _requestTargets(): Promise<Response> {
+  private async _requestTargets(signal: AbortSignal): Promise<Response> {
     const platform = this._client.service.platform();
     await platform.ensureLoggedIn();
     const { access_token: accessToken } = await platform.auth().data();
     return fetch(`${getServerUrl()}/v1/drop-targets`, {
       cache: 'no-store',
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal,
     });
   }
 }

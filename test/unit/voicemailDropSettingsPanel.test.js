@@ -308,6 +308,29 @@ describe('VoicemailDropSettingsPanel', () => {
       expect(screen.queryByText('cloudNotSetUp')).toBeNull();
     });
 
+    test('ignores a rejected cloud load or refresh: the status shows the failure', async () => {
+      const failure = new Error('transport timed out');
+      const props = createProps({
+        agentEnabled: true,
+        agentStatus: 'failed',
+        onLoadAgent: jest.fn(() => Promise.reject(failure)),
+        onRefreshAgent: jest.fn(() => Promise.reject(failure)),
+      });
+      const unhandled = jest.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        render(<VoicemailDropSettingsPanel {...props} />);
+        fireEvent.click(screen.getByTestId('voicemailDropRefreshCloud'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(props.onLoadAgent).toHaveBeenCalledTimes(1);
+        expect(props.onRefreshAgent).toHaveBeenCalledTimes(1);
+        expect(unhandled).not.toHaveBeenCalled();
+        expect(screen.getByText('agentLoadFailed')).toBeInTheDocument();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+    });
+
     test('reloads cloud messages from the refresh button', () => {
       const props = createProps({
         agentEnabled: true,

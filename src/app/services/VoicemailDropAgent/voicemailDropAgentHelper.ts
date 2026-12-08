@@ -9,6 +9,11 @@ const DEFAULT_MAX_AGE_SECONDS = 60;
 const MAX_MAX_AGE_SECONDS = 300;
 /** How long to wait for the readiness check before giving up (C6). */
 export const READINESS_TIMEOUT_MS = 2000;
+/**
+ * How long to wait for the drop-target list. Loads share one request, so a
+ * request that never answered would hold every later load and drop.
+ */
+export const LIST_TIMEOUT_MS = 10000;
 
 const EXTENSION_NUMBER_PATTERN = /^\d{1,16}$/;
 

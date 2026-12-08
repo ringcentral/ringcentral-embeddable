@@ -46,6 +46,7 @@ import { VOICEMAIL_DROP_LIMITS } from './VoicemailDropSettings.constants';
 const NEW_MESSAGE_ID = '__new_voicemail_message__';
 const NO_AGENT_TARGETS: VoicemailDropAgentTarget[] = [];
 const resolveNothing = (): Promise<void> => Promise.resolve();
+const ignoreFailure = (): void => undefined;
 
 function MessageRow({
   message,
@@ -174,7 +175,8 @@ export function VoicemailDropSettingsPanel({
 
   useEffect(() => {
     if (agentEnabled) {
-      void onLoadAgent();
+      // A failure shows as `agentStatus`; the call itself is only awaited.
+      onLoadAgent().catch(ignoreFailure);
     }
   }, [agentEnabled, onLoadAgent]);
 
@@ -261,7 +263,7 @@ export function VoicemailDropSettingsPanel({
                   symbol={RefreshMd}
                   data-sign="voicemailDropRefreshCloud"
                   TooltipProps={{ title: t('refreshCloudMessages') }}
-                  onClick={() => void onRefreshAgent()}
+                  onClick={() => onRefreshAgent().catch(ignoreFailure)}
                 />
               ) : null}
             </div>

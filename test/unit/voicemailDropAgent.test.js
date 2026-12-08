@@ -175,6 +175,7 @@ describe('VoicemailDropAgent', () => {
     expect(global.fetch).toHaveBeenCalledWith(`${SERVER_URL}/v1/drop-targets`, {
       cache: 'no-store',
       headers: { Authorization: `Bearer ${ACCESS_TOKEN}` },
+      signal: expect.any(AbortSignal),
     });
     expect(agent.listStatus).toBe('available');
     expect(agent.targets).toEqual([target]);
@@ -230,6 +231,30 @@ describe('VoicemailDropAgent', () => {
     const { agent } = createAgent();
     await expect(agent.fetchTargets()).resolves.toBeUndefined();
     expect(agent.listStatus).toBe('failed');
+  });
+
+  test('gives up on a list request that never answers, so later loads are not held', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest.fn(
+      (_url, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const { agent } = createAgent();
+
+    const load = agent.fetchTargets();
+    // Let the token lookups run before the request goes out.
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    jest.advanceTimersByTime(10000);
+    await load;
+
+    expect(agent.listStatus).toBe('failed');
+    expect(agent._pendingFetch).toBeNull();
+    global.fetch = jest.fn(async () => listResponse());
+    await agent.fetchTargets();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(agent.listStatus).toBe('available');
   });
 
   test('sends one request for concurrent loads', async () => {
