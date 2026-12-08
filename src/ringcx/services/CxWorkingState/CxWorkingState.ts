@@ -184,20 +184,27 @@ class CxWorkingState extends RcModule {
     );
   }
 
-  @computed((that: CxWorkingState) => [that.cxAuth.agentSettings])
+  /**
+   * Allowed time in ms for the current break, away or lunch state, from the
+   * agent settings. Returns 0 when there is no limit, so the timer counts up.
+   */
+  @computed((that: CxWorkingState) => [
+    that.cxAuth.agentSettings,
+    that.workingState,
+  ])
   get maxBreakTime(): number {
     const { agentSettings } = this.cxAuth;
     if (!agentSettings) {
       return 0;
     }
     const { maxBreakTime, maxLunchTime } = agentSettings;
+    let maxMinutes = 0;
     if (this.isOnLunch) {
-      return (parseInt(String(maxLunchTime || '0'), 10)) * 60 * 1000;
+      maxMinutes = parseInt(String(maxLunchTime || '0'), 10);
+    } else if (this.isOnBreakOrAway) {
+      maxMinutes = parseInt(String(maxBreakTime || '0'), 10);
     }
-    if (this.isOnBreakOrAway) {
-      return (parseInt(String(maxBreakTime || '0'), 10)) * 60 * 1000;
-    }
-    return 60 * 1000;
+    return maxMinutes > 0 ? maxMinutes * 60 * 1000 : 0;
   }
 
   get isOnBreakOrAway(): boolean {
