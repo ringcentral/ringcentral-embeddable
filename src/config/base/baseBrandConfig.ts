@@ -1,5 +1,6 @@
 import type { BrandConfig } from '@ringcentral-integration/commons/modules/Brand';
 import rcBlue from '@ringcentral-integration/next-core/themes/juno/rcBlue';
+import rcDark from '@ringcentral-integration/next-core/themes/juno/rcDark';
 
 const supportedLocales = [
   'en-US',
@@ -50,6 +51,7 @@ export const baseBrandConfig: Partial<BrandConfig> = {
     defaultTheme: 'light',
     themeMap: {
       light: rcBlue,
+      dark: rcDark,
     },
     variable: {
       c2dArrowColor: '#ff8800',
