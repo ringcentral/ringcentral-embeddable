@@ -293,6 +293,12 @@ export interface CxDisposition {
   timeout: string;
   xfer: boolean;
   disposition: string;
+  /**
+   * Comma-joined ids of the categories the agent can pick with this
+   * disposition (NEW-CALL `disposition_categories`). Absent or `''` when the
+   * disposition allows none.
+   */
+  dispositionCategories?: string;
 }
 
 export interface CxClientOptions {
@@ -760,6 +766,12 @@ export interface CxDispositionCallOptions {
   externId?: string;
   leadId?: string;
   requestId?: string;
+  /**
+   * The category changes, as a JSON patch string:
+   * `[{"categoryId":"1","change":"ADD"}]`. Sent as `agent_update_categories`;
+   * `''` sends none.
+   */
+  categories?: string;
 }
 
 export interface CxDispositionSummaryPhaseResponse {

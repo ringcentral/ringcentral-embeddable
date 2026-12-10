@@ -15,10 +15,17 @@ export default {
   summaryLoading: 'Generating call summary...',
   notes: 'Notes',
   enterNotes: 'Enter notes...',
+  categories: 'Categories',
+  none: 'None',
+  editCategories: 'Edit categories',
+  selectCategories: 'Select categories',
+  noCategories: 'No categories',
 
   // Validation
   dispositionError: 'Please choose a disposition before submitting.',
   notesRequired: 'Notes are required for this disposition.',
+  categoryGroupRequired: 'Select at least one category from the {group} group.',
+  categoryGroupsRequired: 'Select at least one category from each required group.',
 
   // Actions
   submit: 'Submit',
@@ -47,6 +54,7 @@ export default {
   retry: 'Retry',
   logLater: 'Log later',
   close: 'Close',
+  cancel: 'Cancel',
   useDispositionNotes: 'Use disposition notes',
   savedDisposition: 'RingCX disposition',
   saved: 'Saved',

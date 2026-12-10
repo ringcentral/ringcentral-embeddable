@@ -35,6 +35,10 @@ export interface CxDispositionViewUIProps {
   validated: DispositionValidation;
   required: DispositionRequired;
   dispositionData: DispositionData | undefined;
+  /** The category groups the picked disposition allows. */
+  categoryOptions: import('../../services/CxClient/interfaces').CxCategoryGroup[];
+  /** The picked categories by group. */
+  categoryValue: import('../../lib/dispositionCategories').CategoryValue;
   basicInfo: DispositionBasicInfo | null;
   isInbound: boolean;
   isDisposed: boolean;
@@ -87,6 +91,12 @@ export interface CxDispositionViewUIFunctions {
   onBack: () => void;
   onUpdateCallLog: (field: string, value: string) => void;
   onUpdateSummary: (value: string) => void;
+  /** Saves the categories picked on the Categories page. */
+  onUpdateCategories: (
+    value: import('../../lib/dispositionCategories').CategoryValue,
+  ) => Promise<void>;
+  /** Sets the call's categories for its disposition, once. */
+  syncCategories: () => Promise<void>;
   disposeCall: () => Promise<void>;
   /** Shows the disposition's errors; resolves whether it can be submitted. */
   validateDisposition: () => Promise<boolean>;

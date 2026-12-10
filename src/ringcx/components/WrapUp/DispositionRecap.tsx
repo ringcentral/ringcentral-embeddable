@@ -1,4 +1,4 @@
-import { Icon } from '@ringcentral/spring-ui';
+import { Chip, Icon } from '@ringcentral/spring-ui';
 import { CheckMd } from '@ringcentral/spring-icon';
 import type { FunctionComponent } from 'react';
 import React from 'react';
@@ -14,6 +14,7 @@ export const DispositionRecap: FunctionComponent<DispositionRecapProps> = ({
   savedLabel,
   dispositionName,
   notes,
+  categories = [],
 }) => (
   <div
     className="flex flex-col gap-1 rounded-lg border border-neutral-b4 p-3"
@@ -34,6 +35,23 @@ export const DispositionRecap: FunctionComponent<DispositionRecapProps> = ({
     {notes ? (
       <div className="typography-descriptor text-neutral-b1 whitespace-pre-wrap break-words">
         {notes}
+      </div>
+    ) : null}
+    {categories.length > 0 ? (
+      <div
+        className="flex flex-wrap gap-1 pt-1"
+        data-sign="dispositionRecapCategories"
+      >
+        {categories.map((name, index) => (
+          <Chip
+            key={`${name}-${index}`}
+            label={name}
+            title={name}
+            size="small"
+            truncate
+            className="max-w-full"
+          />
+        ))}
       </div>
     ) : null}
   </div>

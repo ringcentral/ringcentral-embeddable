@@ -43,6 +43,7 @@ import {
 } from '../../lib/formatRingCXCall';
 import type {
   FormatRingCXCallInput,
+  RingCXCategoryRef,
   RingCXNormalizedCall,
 } from '../../lib/formatRingCXCall';
 import { CxActiveCallControl } from '../CxActiveCallControl';
@@ -81,6 +82,8 @@ interface LogCallInput {
   contact?: CallLogContact;
   note?: string;
   summary?: string;
+  /** The categories submitted with the disposition. */
+  categories?: RingCXCategoryRef[];
   triggerType: string;
   redirect?: boolean;
 }
@@ -90,6 +93,8 @@ interface DisposedExtra {
   dispositionName?: string;
   notes?: string;
   summary?: string;
+  /** The categories submitted with the disposition. */
+  categories?: RingCXCategoryRef[];
 }
 
 /**
@@ -408,6 +413,7 @@ export class RingCXAdapterBridge
       call: input.call,
       note: input.note,
       summary: input.extra?.summary,
+      categories: input.extra?.categories,
       triggerType: 'callDisposition',
       redirect: true,
     });
@@ -614,10 +620,11 @@ export class RingCXAdapterBridge
     contact,
     note,
     summary,
+    categories,
     triggerType,
     redirect = false,
   }: LogCallInput): Promise<void> {
-    const formatted = this._format(call, { notes: note, summary });
+    const formatted = this._format(call, { notes: note, summary, categories });
     if (!formatted) {
       return;
     }
@@ -989,6 +996,12 @@ export class RingCXAdapterBridge
       notes: extra?.notes || saved?.notes || input.notes,
       summary: extra?.summary || saved?.summary || input.summary,
       disposition: this._resolveDisposition(input, localCallId, extra),
+      // The categories picked so far, as the notes are.
+      categories:
+        extra?.categories ??
+        (localCallId
+          ? this._cxCallDisposition.getCallCategories(localCallId)
+          : undefined),
       dialGroup: input.dialGroup || this._dialGroup(),
       skillProfileId:
         input.skillProfileId || this._cxAgentSession.selectedSkillProfileId,

@@ -57,6 +57,7 @@ window.addEventListener('message', function (e) {
   if (body.call.source === 'ringcx' && body.triggerType === 'callDisposition') {
     // body.call.ringcx.disposition: the disposition the agent picked
     // body.call.ringcx.notes: the disposition notes
+    // body.call.ringcx.categories: the picked categories, when there are some
     // body.redirect: true. Open the CRM record only if your own auto-log setting says so.
     saveCallToCrm(body.call); // your code
   }
@@ -160,7 +161,7 @@ For `rc-active-call-notify`, `call.telephonyStatus` is `Ringing`, `CallConnected
 
 #### rc-ringcx-call-disposed-notify
 
-`{ type, call }`, sent after the agent submits a disposition. `call.ringcx.disposition` and `call.ringcx.notes` are set, plus `call.aiNote` when the disposition form has a call summary. Calls without a disposition step do not send it.
+`{ type, call }`, sent after the agent submits a disposition. `call.ringcx.disposition` and `call.ringcx.notes` are set, plus `call.aiNote` when the disposition form has a call summary, and `call.ringcx.categories` when the agent picked categories. Calls without a disposition step do not send it.
 
 #### rc-ringcx-lead-notify
 
@@ -334,6 +335,7 @@ Without `callLoggerPrepareLogForm`, your current `$LOG-CALL` form, or the defaul
 
 - **Disposition:** `call.ringcx.disposition`. It is not a field of the log form.
 - **Disposition notes:** `call.ringcx.notes`, and the prefilled `note` on the default log page. A schema without a `note` field still receives it on `call.ringcx.notes`.
+- **Categories:** `call.ringcx.categories`, the RingCX categories the agent picked with the disposition: `[{ id, name, groupId, groupName }]`. It holds the picks so far on `prepareLogForm`, and the submitted ones on `callDisposition`, `logForm`, and `rc-ringcx-call-disposed-notify`. It is left out when the call has none. Categories show on the disposition form only when the picked disposition allows some; the call's preassigned categories (set by routing or AI) are picked to start with.
 - **Call summary** (AI generated or agent edited): `aiNote` on the request and `call.aiNote`, the same field RingEX calls use for the AI note. It is absent when summaries are off for the session.
 
 ### Edge cases

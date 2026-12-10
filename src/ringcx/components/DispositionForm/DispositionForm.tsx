@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import type { FunctionComponent } from 'react';
 import React, { useCallback } from 'react';
 
+import { DispositionCategoriesField } from '../DispositionCategories';
 import type { DispositionFormProps } from './DispositionForm.interface';
 
 /**
@@ -33,6 +34,13 @@ export const DispositionForm: FunctionComponent<DispositionFormProps> = ({
   summaryLabel = 'Summary',
   summaryPlaceholder = 'Summary will be generated here...',
   summaryLoadingText = 'Generating call summary...',
+  categoryOptions = [],
+  categoryValue = {},
+  onEditCategories,
+  categoriesLabel = 'Categories',
+  categoriesNoneText = 'None',
+  editCategoriesLabel = 'Edit categories',
+  categoriesErrorText,
   className,
   'data-sign': dataSign = 'dispositionForm',
 }) => {
@@ -80,6 +88,20 @@ export const DispositionForm: FunctionComponent<DispositionFormProps> = ({
           </Select>
         </div>
       )}
+      {onEditCategories && categoryOptions.length > 0 ? (
+        <DispositionCategoriesField
+          options={categoryOptions}
+          value={categoryValue}
+          label={categoriesLabel}
+          noneText={categoriesNoneText}
+          editLabel={editCategoriesLabel}
+          errorText={
+            validated.categories === false ? categoriesErrorText : undefined
+          }
+          disabled={disableDispositionSelect}
+          onEdit={onEditCategories}
+        />
+      ) : null}
       {showSummary && (
         <div data-sign="summaryField">
           <Textarea
@@ -118,7 +140,6 @@ export const DispositionForm: FunctionComponent<DispositionFormProps> = ({
           placeholder={notesPlaceholder}
           maxLength={32000}
           fullWidth
-          rows={4}
           data-sign="notesTextarea"
         />
       </div>

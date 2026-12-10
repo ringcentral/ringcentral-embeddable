@@ -150,6 +150,8 @@ function createView({
       notes: 'Asked for pricing',
       summary: '',
     })),
+    getCategoryOptions: jest.fn(() => []),
+    getCallCategories: jest.fn(() => []),
   };
   const wrapUpLog = new CxWrapUpLog({ enable: jest.fn() });
   const view = new CxDispositionView(
@@ -588,7 +590,7 @@ describe('checking the disposition before the call log step', () => {
     const { view } = createView();
 
     await expect(view.validateDisposition()).resolves.toBe(true);
-    expect(view.validated).toEqual({ dispositionId: true, notes: true });
+    expect(view.validated).toEqual({ dispositionId: true, notes: true, categories: true });
   });
 
   test('flags a disposition never picked', async () => {
@@ -613,7 +615,7 @@ describe('checking the disposition before the call log step', () => {
     });
 
     await expect(view.validateDisposition()).resolves.toBe(false);
-    expect(view.validated).toEqual({ dispositionId: true, notes: false });
+    expect(view.validated).toEqual({ dispositionId: true, notes: false, categories: true });
   });
 
   test('needs no disposition for a call without dispositions', async () => {
@@ -661,5 +663,99 @@ describe('Log later', () => {
     expect(router.replace).not.toHaveBeenCalled();
     expect(cxCall.setActivityCallId).not.toHaveBeenCalled();
     expect(cxCall.setDialoutStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('disposition categories', () => {
+  const OPTIONS = [
+    {
+      id: 'g-required',
+      name: 'Alerts',
+      mandatory: true,
+      multiple: true,
+      categories: [{ id: 'c1', name: 'Fraud' }],
+    },
+    {
+      id: 'g-optional',
+      name: 'Skill',
+      mandatory: false,
+      multiple: false,
+      categories: [{ id: 'c2', name: 'VIP' }],
+    },
+  ];
+
+  function createCategoriesView(categoryIds) {
+    const created = createView();
+    const { cxCallDisposition } = created;
+    let saved = {
+      dispositionId: 'disp-1',
+      notes: 'Asked for pricing',
+      summary: '',
+      categoryIds,
+      initialCategoryIds: '',
+    };
+    cxCallDisposition.getDisposition.mockImplementation(() => saved);
+    cxCallDisposition.getCategoryOptions.mockReturnValue(OPTIONS);
+    cxCallDisposition.setDisposition = jest.fn((_id, data) => {
+      saved = data;
+    });
+    cxCallDisposition.setCallCategories = jest.fn((_id, ids) => {
+      saved = { ...saved, categoryIds: ids };
+    });
+    cxCallDisposition.syncCallCategories = jest.fn(async () => {});
+    return { ...created, getSaved: () => saved };
+  }
+
+  test('blocks the disposition while a mandatory group is empty', async () => {
+    const { view } = createCategoriesView('c2');
+
+    await expect(view.validateDisposition()).resolves.toBe(false);
+    expect(view.validated.categories).toBe(false);
+  });
+
+  test('passes once each mandatory group has a pick', async () => {
+    const { view } = createCategoriesView('c1');
+
+    await expect(view.validateDisposition()).resolves.toBe(true);
+    expect(view.validated.categories).toBe(true);
+  });
+
+  test('saves the picks of the Categories page and clears the error', async () => {
+    const { cxCallDisposition, view } = createCategoriesView('');
+    await view.validateDisposition();
+
+    await view.onUpdateCategories({ 'g-required': ['c1'], 'g-optional': ['c2'] });
+
+    expect(cxCallDisposition.setCallCategories).toHaveBeenCalledWith(CALL_ID, 'c1,c2');
+    expect(view.validated.categories).toBe(true);
+  });
+
+  test('a new disposition starts the categories again', async () => {
+    const { cxCallDisposition, getSaved, view } = createCategoriesView('c1');
+
+    await view.onUpdateCallLog('dispositionId', 'disp-2');
+
+    expect(getSaved()).toMatchObject({
+      dispositionId: 'disp-2',
+      categoryIds: undefined,
+      initialCategoryIds: undefined,
+    });
+    expect(cxCallDisposition.syncCallCategories).toHaveBeenCalledWith(CALL_ID);
+  });
+
+  test('editing the notes keeps the categories', async () => {
+    const { cxCallDisposition, getSaved, view } = createCategoriesView('c1');
+
+    await view.onUpdateCallLog('notes', 'More notes');
+
+    expect(getSaved()).toMatchObject({ notes: 'More notes', categoryIds: 'c1' });
+    expect(cxCallDisposition.syncCallCategories).not.toHaveBeenCalled();
+  });
+
+  test('shows no categories on a history row', () => {
+    const { router, view } = createCategoriesView('c1');
+    router.currentPath = '/agent/history/seg-1$$uii-1';
+
+    expect(view.categoryOptions).toEqual([]);
   });
 });

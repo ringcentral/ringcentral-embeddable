@@ -95,6 +95,7 @@ function createBridge({
     _cxCallDisposition: {
       getDisposition: jest.fn(() => undefined),
       isDisposed: jest.fn(() => false),
+      getCallCategories: jest.fn(() => []),
     },
     _cxAgentSession: { dialGroupId: undefined, selectedSkillProfileId: undefined },
     _cxAuth: { agentId: 'agent-1' },
