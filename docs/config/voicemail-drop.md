@@ -125,6 +125,22 @@ With `enableVoicemailDropAgent=1`, the widget also offers the account's **cloud 
     </iframe>
     ```
 
+### Turn cloud messages on or off at run time
+
+If your app decides per account, for example from a setting the admin turns on in your own admin console, load the widget without `enableVoicemailDropAgent` and send `voicemailDropAgent` once the user is signed in:
+
+```js
+document.querySelector("#rc-widget-adapter-frame").contentWindow.postMessage({
+  type: 'rc-adapter-update-features-flags',
+  voicemailDropAgent: true, // false turns cloud messages off again
+}, '*');
+```
+
+When it is turned on, the widget loads the account's cloud messages. When it is turned off, it drops the list and hides cloud messages; local messages are not affected.
+
+!!! warning "Each message replaces the earlier ones"
+    `rc-adapter-update-features-flags` doesn't merge: every message replaces the flags set by the one before it. If you also use it for other flags, such as `text` or `meetings`, send them all in the same message.
+
 How a cloud message is dropped:
 
 - The user picks a cloud message on an outbound call. The widget checks that the service can take the call, then transfers the call to the message. The user's call ends at once, and they can start the next call.

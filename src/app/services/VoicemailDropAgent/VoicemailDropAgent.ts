@@ -76,7 +76,10 @@ export class VoicemailDropAgent extends RcModule {
   @state
   maxAgeMs = 0;
 
-  /** Whether the developer turned the feature on and the build names a service. */
+  /**
+   * Whether the developer turned the feature on and the build names a service.
+   * The flag can change at run time (`rc-adapter-update-features-flags`).
+   */
   get enabled(): boolean {
     const appFeatures = this._appFeatures as EmbeddableAppFeatures;
     return Boolean(
@@ -96,13 +99,18 @@ export class VoicemailDropAgent extends RcModule {
     return !this._portManager.shared || this._portManager.isServer;
   }
 
+  /** Signed in with the feature on: the list is loaded and kept fresh. */
+  private get _isActive(): boolean {
+    return this._auth.loggedIn && this.enabled;
+  }
+
   override onInitOnce(): void {
     if (!this._isServerPort) return;
     watch(
       this,
-      () => this._auth.loggedIn,
-      (loggedIn) => {
-        if (loggedIn) {
+      () => this._isActive,
+      (active) => {
+        if (active) {
           this._startRefreshing();
           return;
         }
@@ -112,7 +120,7 @@ export class VoicemailDropAgent extends RcModule {
   }
 
   override onInit(): void {
-    if (this._isServerPort && this._auth.loggedIn) {
+    if (this._isServerPort && this._isActive) {
       this._startRefreshing();
     }
   }
@@ -218,7 +226,10 @@ export class VoicemailDropAgent extends RcModule {
         return;
       }
       const maxAgeMs = parseMaxAgeMs(response.headers.get('Cache-Control'));
-      this._setList(parseDropTargetList(await response.json(), maxAgeMs));
+      const list = parseDropTargetList(await response.json(), maxAgeMs);
+      // Turned off or signed out while the request ran: the list was cleared
+      // and must stay so.
+      if (this._isActive) this._setList(list);
     } catch (error) {
       this.logger.warn('Voicemail drop agent list failed', {
         error: error instanceof Error ? error.name : 'unknown',
@@ -231,7 +242,7 @@ export class VoicemailDropAgent extends RcModule {
 
   /** A failed reload keeps a list that is still fresh (C4). */
   private _keepOrFail(): void {
-    if (!this.isFresh) {
+    if (this._isActive && !this.isFresh) {
       this._setFailed();
     }
   }

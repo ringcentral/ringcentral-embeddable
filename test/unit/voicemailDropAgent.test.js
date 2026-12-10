@@ -361,6 +361,75 @@ describe('VoicemailDropAgent', () => {
       expect(global.fetch).not.toHaveBeenCalled();
     });
 
+    test('follows the feature flag turned on and off at run time', async () => {
+      const { agent, dependencies } = createAgent({
+        appFeatures: { hasVoicemailDropAgentPermission: false },
+      });
+      agent.onInitOnce();
+      agent.onInit();
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(agent.enabled).toBe(false);
+
+      const [, selector, onChange] = watch.mock.calls.at(-1);
+      dependencies.appFeatures.hasVoicemailDropAgentPermission = true;
+      expect(selector()).toBe(true);
+      onChange(true);
+      await agent._pendingFetch;
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(agent.targets).toEqual([target]);
+
+      jest.useFakeTimers();
+      dependencies.appFeatures.hasVoicemailDropAgentPermission = false;
+      expect(selector()).toBe(false);
+      onChange(false);
+      expect(agent.listStatus).toBe('idle');
+      expect(agent.targets).toEqual([]);
+      global.fetch.mockClear();
+      jest.advanceTimersByTime(10 * 60 * 1000);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    test('drops a list that arrives after the flag is turned off', async () => {
+      let answer;
+      global.fetch = jest.fn(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      const { agent, dependencies } = createAgent();
+      const loading = agent.fetchTargets();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      dependencies.appFeatures.hasVoicemailDropAgentPermission = false;
+      agent.onReset();
+      answer(listResponse());
+      await loading;
+
+      expect(agent.listStatus).toBe('idle');
+      expect(agent.targets).toEqual([]);
+    });
+
+    test('does not mark the list failed after the flag is turned off', async () => {
+      let fail;
+      global.fetch = jest.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      const { agent, dependencies } = createAgent();
+      const loading = agent.fetchTargets();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      dependencies.appFeatures.hasVoicemailDropAgentPermission = false;
+      agent.onReset();
+      fail(new TypeError('network'));
+      await loading;
+
+      expect(agent.listStatus).toBe('idle');
+    });
+
     test('leaves loading to the server port', () => {
       const { agent } = createAgent({ portManager: { shared: true, isServer: false } });
       agent.onInitOnce();

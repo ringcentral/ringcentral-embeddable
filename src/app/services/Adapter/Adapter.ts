@@ -2972,6 +2972,7 @@ export class Adapter extends RcModule {
     recordings?: boolean;
     text?: boolean;
     voicemail?: boolean;
+    voicemailDropAgent?: boolean;
   }): Promise<void> {
     const config: Record<string, boolean> = {};
     if (typeof data.chat === 'boolean') config.Glip = data.chat;
@@ -2985,6 +2986,11 @@ export class Adapter extends RcModule {
     if (typeof data.contacts === 'boolean') config.Contacts = data.contacts;
     if (typeof data.recordings === 'boolean') {
       config.CallRecording = data.recordings;
+    }
+    // Lets a host turn cloud voicemail drop on per account, e.g. from an
+    // admin setting it loads after sign-in.
+    if (typeof data.voicemailDropAgent === 'boolean') {
+      config.VoicemailDropAgent = data.voicemailDropAgent;
     }
     if (Object.keys(config).length === 0) {
       return;
