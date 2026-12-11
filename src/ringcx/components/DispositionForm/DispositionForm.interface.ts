@@ -1,3 +1,6 @@
+import type { CategoryValue } from '../../lib/dispositionCategories';
+import type { CxCategoryGroup } from '../../services/CxClient/interfaces';
+
 /**
  * Disposition pick list item
  */
@@ -28,6 +31,8 @@ export interface DispositionValidation {
   dispositionId: boolean;
   /** Whether the notes field is valid */
   notes: boolean;
+  /** Whether every mandatory category group has a pick; `false` is invalid */
+  categories?: boolean;
 }
 
 /**
@@ -82,6 +87,23 @@ export interface DispositionFormProps {
   summaryPlaceholder?: string;
   /** Loading text for summary generation */
   summaryLoadingText?: string;
+  /**
+   * The category groups the picked disposition allows. The Categories field
+   * shows only when there are some.
+   */
+  categoryOptions?: CxCategoryGroup[];
+  /** The picked categories by group. */
+  categoryValue?: CategoryValue;
+  /** Opens the Categories page; the field shows only with it. */
+  onEditCategories?: () => void;
+  /** Label for the categories field */
+  categoriesLabel?: string;
+  /** Shown in the categories field when nothing is picked */
+  categoriesNoneText?: string;
+  /** Accessible label of the categories edit button */
+  editCategoriesLabel?: string;
+  /** Error text for a mandatory category group left empty */
+  categoriesErrorText?: string;
   /** Custom class name */
   className?: string;
   /** Data sign for testing */

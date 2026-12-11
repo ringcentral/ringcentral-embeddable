@@ -3,6 +3,8 @@ export interface DispositionRecapProps {
   savedLabel: string;
   dispositionName: string;
   notes?: string;
+  /** The picked category names. */
+  categories?: string[];
 }
 
 export interface WrapUpTimerProps {

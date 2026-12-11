@@ -10,6 +10,16 @@ export interface RingCXCallParty {
   extensionNumber?: string;
 }
 
+/**
+ * A category the agent picked with the disposition, with its group.
+ */
+export interface RingCXCategoryRef {
+  id: string;
+  name: string;
+  groupId: string;
+  groupName: string;
+}
+
 export interface RingCXDispositionRef {
   id: string;
   name: string;
@@ -35,6 +45,11 @@ export interface RingCXCallInfo {
   skillProfileId?: string;
   dispositions?: RingCXDispositionRef[];
   disposition?: { id: string; name: string };
+  /**
+   * The categories picked on the disposition form. Left out when there are
+   * none.
+   */
+  categories?: RingCXCategoryRef[];
   notes?: string;
   recordingUrl?: string;
   scriptId?: string;
@@ -121,6 +136,8 @@ export interface FormatRingCXCallInput {
   result?: string;
   termReason?: string;
   disposition?: string | { id?: string; name?: string };
+  /** The categories picked on the disposition form. */
+  categories?: RingCXCategoryRef[];
   notes?: string;
   summary?: string;
   contactMatches?: Array<{ id?: string; name?: string; type?: string }>;
@@ -368,6 +385,15 @@ export function formatRingCXCall(
       skillProfileId: input.skillProfileId,
       dispositions: mapDispositions(input),
       disposition: mapDisposition(input),
+      categories:
+        input.categories && input.categories.length > 0
+          ? input.categories.map(({ id, name, groupId, groupName }) => ({
+              id,
+              name,
+              groupId,
+              groupName,
+            }))
+          : undefined,
       notes: input.notes,
       recordingUrl,
       scriptId: input.scriptId || undefined,

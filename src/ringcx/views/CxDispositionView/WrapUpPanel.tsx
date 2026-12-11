@@ -22,7 +22,14 @@ import logCallI18n from '../../../app/views/LogCallView/i18n';
 import { resolveLogCallPage } from '../../../app/views/LogCallView/LogCallPage.helper';
 import { useCallLogFormData } from '../../../app/views/LogCallView/useCallLogFormData';
 import { CallInfoHeader } from '../../components/CallInfoHeader';
+import { DispositionCategoriesPage } from '../../components/DispositionCategories';
 import { DispositionForm } from '../../components/DispositionForm';
+import {
+  fromCategoryValue,
+  getCategoryRefs,
+  getEmptyMandatoryGroups,
+} from '../../lib/dispositionCategories';
+import type { CxCategoryGroup } from '../../services/CxClient/interfaces';
 import {
   DispositionRecap,
   WrapUpCallLog,
@@ -46,6 +53,10 @@ const STEP_LABEL_PROPS = {
 /** How long the notes sync waits before it tells the host. */
 const NOTE_SYNC_DELAY = 500;
 
+/** Stands in for no picked categories. */
+const NO_CATEGORIES = {};
+const NO_CATEGORY_OPTIONS: CxCategoryGroup[] = [];
+
 /**
  * The RingCX wrap-up page for a call: its disposition and the host's call
  * log form. With both parts they are two steps, Disposition and the host:
@@ -66,6 +77,8 @@ export const WrapUpPanel: FunctionComponent<WrapUpPanelProps> = ({
   submitBlockedByVoicemailDrop,
   dispositionPickList,
   dispositionData,
+  categoryOptions = NO_CATEGORY_OPTIONS,
+  categoryValue = NO_CATEGORIES,
   validated,
   required,
   showSummary,
@@ -76,6 +89,7 @@ export const WrapUpPanel: FunctionComponent<WrapUpPanelProps> = ({
   wrapUp,
   onUpdateCallLog,
   onUpdateSummary,
+  onUpdateCategories,
   onSubmit,
   onLogLater,
   onValidateDisposition,
@@ -176,7 +190,10 @@ export const WrapUpPanel: FunctionComponent<WrapUpPanelProps> = ({
     }
   }, [dispositionSaved, showLog]);
   // A submit that finds the disposition invalid shows it again.
-  const dispositionHasErrors = !validated.dispositionId || !validated.notes;
+  const dispositionHasErrors =
+    !validated.dispositionId ||
+    !validated.notes ||
+    validated.categories === false;
   useEffect(() => {
     if (dispositionHasErrors && !dispositionSaved) {
       setActiveStep(0);
@@ -269,11 +286,24 @@ export const WrapUpPanel: FunctionComponent<WrapUpPanelProps> = ({
     };
   }, [page, canSyncNote, useDispositionNotes, t]);
 
+  // The Categories page covers the panel while it is open; its edits are a
+  // draft until Save.
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const emptyMandatoryGroups = getEmptyMandatoryGroups(
+    categoryOptions,
+    categoryValue,
+  );
+  const getMandatoryErrorText = (groups: CxCategoryGroup[]): string =>
+    groups.length === 1
+      ? t('categoryGroupRequired', { group: groups[0].name })
+      : t('categoryGroupsRequired');
+
   const dispositionInvalid =
     showDispositionPart &&
     !dispositionSaved &&
     ((dispositionPickList.length > 0 && !dispositionData?.dispositionId) ||
-      (required.notes && !dispositionData?.notes));
+      (required.notes && !dispositionData?.notes) ||
+      emptyMandatoryGroups.length > 0);
 
   /**
    * Moves between the steps. The call log step needs a valid disposition
@@ -356,6 +386,10 @@ export const WrapUpPanel: FunctionComponent<WrapUpPanelProps> = ({
             )?.disposition ?? ''
           }
           notes={dispositionData?.notes}
+          categories={getCategoryRefs(
+            fromCategoryValue(categoryValue),
+            categoryOptions,
+          ).map((category) => category.name)}
         />
       ) : (
         <DispositionForm
@@ -379,6 +413,19 @@ export const WrapUpPanel: FunctionComponent<WrapUpPanelProps> = ({
           summaryLabel={isSummaryEdited ? t('summaryEdited') : t('summary')}
           summaryPlaceholder={t('summaryPlaceholder')}
           summaryLoadingText={t('summaryLoading')}
+          categoryOptions={categoryOptions}
+          categoryValue={categoryValue}
+          onEditCategories={
+            onUpdateCategories ? () => setCategoriesOpen(true) : undefined
+          }
+          categoriesLabel={t('categories')}
+          categoriesNoneText={t('none')}
+          editCategoriesLabel={t('editCategories')}
+          categoriesErrorText={
+            emptyMandatoryGroups.length > 0
+              ? getMandatoryErrorText(emptyMandatoryGroups)
+              : undefined
+          }
         />
       )}
     </div>
@@ -517,6 +564,32 @@ export const WrapUpPanel: FunctionComponent<WrapUpPanelProps> = ({
           </Button>
         ) : null}
       </>
+    );
+  }
+
+  if (
+    categoriesOpen &&
+    onUpdateCategories &&
+    categoryOptions.length > 0 &&
+    !dispositionSaved &&
+    !isSaving
+  ) {
+    return (
+      <DispositionCategoriesPage
+        options={categoryOptions}
+        value={categoryValue}
+        title={t('categories')}
+        saveText={t('save')}
+        cancelText={t('cancel')}
+        placeholder={t('selectCategories')}
+        noOptionsText={t('noCategories')}
+        getMandatoryErrorText={getMandatoryErrorText}
+        onSave={(value) => {
+          onUpdateCategories(value);
+          setCategoriesOpen(false);
+        }}
+        onCancel={() => setCategoriesOpen(false)}
+      />
     );
   }
 

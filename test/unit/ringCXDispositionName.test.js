@@ -87,6 +87,7 @@ function createBridge({ saved, disposed = false } = {}) {
     _cxCallDisposition: {
       getDisposition: jest.fn((id) => (id === LOCAL_CALL_ID ? saved : undefined)),
       isDisposed: jest.fn((id) => id === LOCAL_CALL_ID && disposed),
+      getCallCategories: jest.fn(() => []),
     },
     _cxAgentSession: { dialGroupId: undefined, selectedSkillProfileId: undefined },
     _cxAuth: { agentId: 'agent-1' },
@@ -212,5 +213,65 @@ describe('RingCXAdapterBridge disposition name', () => {
         }),
       }),
     );
+  });
+});
+
+describe('RingCXAdapterBridge disposition categories', () => {
+  const CATEGORIES = [
+    { id: 'c1', name: 'Fraud', groupId: 'g1', groupName: 'Alerts' },
+    { id: 'c3', name: 'VIP', groupId: 'g2', groupName: 'Analytics' },
+  ];
+
+  test('sends the submitted categories on the disposed notify and the callDisposition log', async () => {
+    const { bridge, _adapter, _callLogger } = createBridge({
+      saved: { dispositionId: '10', notes: 'Note', summary: '' },
+      disposed: true,
+    });
+
+    await bridge.logAfterDisposition({
+      call: liveCall(),
+      callId: LOCAL_CALL_ID,
+      note: 'Note',
+      extra: { dispositionId: '10', categories: CATEGORIES },
+    });
+
+    expect(_adapter.notifyRingCXCall).toHaveBeenCalledWith(
+      'disposed',
+      expect.objectContaining({
+        ringcx: expect.objectContaining({ categories: CATEGORIES }),
+      }),
+    );
+    expect(_callLogger.logCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        triggerType: 'callDisposition',
+        call: expect.objectContaining({
+          ringcx: expect.objectContaining({ categories: CATEGORIES }),
+        }),
+      }),
+    );
+  });
+
+  test('takes the picks so far from the saved disposition', () => {
+    const { bridge, _cxCallDisposition } = createBridge({
+      saved: { dispositionId: '10', notes: '', summary: '', categoryIds: 'c1,c3' },
+    });
+    _cxCallDisposition.getCallCategories.mockReturnValue(CATEGORIES);
+
+    const formatted = bridge._format(liveCall());
+
+    expect(_cxCallDisposition.getCallCategories).toHaveBeenCalledWith(LOCAL_CALL_ID);
+    expect(formatted.call.ringcx.categories).toEqual(CATEGORIES);
+  });
+
+  test('leaves categories out when the call has none', () => {
+    const { bridge } = createBridge();
+
+    expect(bridge._format(liveCall()).call.ringcx).not.toHaveProperty(
+      'categories',
+      expect.anything(),
+    );
+    expect(
+      bridge._format(liveCall(), { categories: [] }).call.ringcx.categories,
+    ).toBeUndefined();
   });
 });

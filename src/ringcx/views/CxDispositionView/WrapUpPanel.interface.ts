@@ -11,6 +11,8 @@ import type {
   DispositionRequired,
   DispositionValidation,
 } from '../../components/DispositionForm';
+import type { CategoryValue } from '../../lib/dispositionCategories';
+import type { CxCategoryGroup } from '../../services/CxClient/interfaces';
 import type {
   CxWrapUpLogEntry,
   CxWrapUpLogMode,
@@ -53,6 +55,10 @@ export interface WrapUpPanelProps {
   submitBlockedByVoicemailDrop: boolean;
   dispositionPickList: DispositionItem[];
   dispositionData: DispositionData | undefined;
+  /** The category groups the picked disposition allows. */
+  categoryOptions?: CxCategoryGroup[];
+  /** The picked categories by group. */
+  categoryValue?: CategoryValue;
   validated: DispositionValidation;
   required: DispositionRequired;
   showSummary: boolean;
@@ -63,6 +69,8 @@ export interface WrapUpPanelProps {
   wrapUp: WrapUpUIProps;
   onUpdateCallLog: (field: string, value: string) => void;
   onUpdateSummary: (value: string) => void;
+  /** Saves the categories picked on the Categories page. */
+  onUpdateCategories?: (value: CategoryValue) => void;
   onSubmit: (input: WrapUpSubmitInput) => void;
   onLogLater: () => void;
   /** Shows the disposition's errors; resolves whether it can be submitted. */

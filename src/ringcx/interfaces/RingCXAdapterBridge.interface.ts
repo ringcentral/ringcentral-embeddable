@@ -2,6 +2,7 @@ import type { FormattedCall } from '../services/CxCallHistory/CxCallHistory.inte
 import type { CompatibleCall } from '../../app/services/CallLogger';
 import type { ThirdPartyPage } from '../../app/services/ThirdParty';
 import type { CxWrapUpLogMode } from '../services/CxWrapUpLog/CxWrapUpLog.interface';
+import type { RingCXCategoryRef } from '../lib/formatRingCXCall';
 
 /**
  * Host Adapter / ThirdParty bridge for RingCX call events.
@@ -24,6 +25,7 @@ export interface RingCXAdapterBridge {
       dispositionName?: string;
       notes?: string;
       summary?: string;
+      categories?: RingCXCategoryRef[];
     },
   ): void;
   /**
@@ -41,6 +43,8 @@ export interface RingCXAdapterBridge {
       dispositionName?: string;
       notes?: string;
       summary?: string;
+      /** The categories submitted with the disposition. */
+      categories?: RingCXCategoryRef[];
     };
   }): Promise<boolean>;
   /**

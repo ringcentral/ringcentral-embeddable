@@ -78,6 +78,7 @@ function createBridge({ callsMapping = {}, formattedCalls = [] } = {}) {
     _cxCallDisposition: {
       getDisposition: jest.fn(() => undefined),
       isDisposed: jest.fn(() => false),
+      getCallCategories: jest.fn(() => []),
     },
     _cxAgentSession: {
       dialGroupId: undefined,

@@ -58,6 +58,13 @@ import { getCxCallSelectionKey } from '../../lib/getCxCallSelectionKey';
 import type {
   CxCallDispositionData,
 } from '../../services/CxCallDisposition/CxCallDisposition.interface';
+import type { CxCategoryGroup } from '../../services/CxClient/interfaces';
+import {
+  fromCategoryValue,
+  getEmptyMandatoryGroups,
+  toCategoryValue,
+} from '../../lib/dispositionCategories';
+import type { CategoryValue } from '../../lib/dispositionCategories';
 
 import { DispositionForm } from '../../components/DispositionForm';
 import { WrapUpPanel } from './WrapUpPanel';
@@ -220,9 +227,10 @@ class CxDispositionView extends RcViewModule {
 
   @storage
   @state
-  validated = {
+  validated: { dispositionId: boolean; notes: boolean; categories?: boolean } = {
     dispositionId: true,
     notes: true,
+    categories: true,
   };
 
   @storage
@@ -416,7 +424,7 @@ class CxDispositionView extends RcViewModule {
   @action
   private _reset() {
     this.saveStatus = SaveStatus.SUBMIT;
-    this.validated = { dispositionId: true, notes: true };
+    this.validated = { dispositionId: true, notes: true, categories: true };
     this.required = { notes: false };
   }
 
@@ -511,6 +519,35 @@ class CxDispositionView extends RcViewModule {
       label: item.disposition,
       value: item.dispositionId,
     }));
+  }
+
+  /**
+   * The category groups the picked disposition allows. History rows show no
+   * categories.
+   */
+  get categoryOptions(): CxCategoryGroup[] {
+    if (this.isHistoryMode || !this.callId) {
+      return [];
+    }
+    return this.cxCallDisposition.getCategoryOptions(this.callId);
+  }
+
+  /** The picked categories by group, within the options. */
+  get categoryValue(): CategoryValue {
+    return toCategoryValue(
+      this.cxCallDisposition.getDisposition(this.callId)?.categoryIds,
+      this.categoryOptions,
+    );
+  }
+
+  /**
+   * Whether every mandatory category group has a pick.
+   */
+  private _hasMandatoryCategories(): boolean {
+    return (
+      getEmptyMandatoryGroups(this.categoryOptions, this.categoryValue)
+        .length === 0
+    );
   }
 
   /**
@@ -662,6 +699,10 @@ class CxDispositionView extends RcViewModule {
       notes: '',
       summary: '',
     };
+    // A new disposition has its own categories: they start again from the
+    // call's preassigned ones, set by `syncCallCategories` below.
+    const resetsCategories =
+      field === 'dispositionId' && value !== currentData.dispositionId;
     if (field === 'dispositionId') {
       const currentDisposition = this.dispositionPickList.find(
         (item) => item.dispositionId === value,
@@ -671,6 +712,7 @@ class CxDispositionView extends RcViewModule {
       this.setValidated({
         dispositionId: !!value,
         notes: !noteRequired || !!currentData.notes,
+        categories: true,
       });
     }
     if (field === 'notes' && this.required.notes) {
@@ -679,13 +721,44 @@ class CxDispositionView extends RcViewModule {
       this.setValidated({ notes: true });
     }
     const updatedData: CxCallDispositionData = {
-      dispositionId: currentData.dispositionId,
-      notes: currentData.notes,
-      summary: currentData.summary,
+      ...currentData,
       [field]: value,
+      ...(resetsCategories
+        ? { categoryIds: undefined, initialCategoryIds: undefined }
+        : {}),
     };
     this.cxCallDisposition.setDisposition(callId, updatedData);
+    if (resetsCategories) {
+      await this.cxCallDisposition.syncCallCategories(callId);
+    }
   };
+
+  /**
+   * Sets the call's categories for its disposition, from the call's
+   * preassigned ones, unless they are set already.
+   */
+  @delegate('server')
+  async syncCategories(): Promise<void> {
+    if (this.isHistoryMode || !this.callId) {
+      return;
+    }
+    await this.cxCallDisposition.syncCallCategories(this.callId);
+  }
+
+  /**
+   * Saves the categories picked on the Categories page.
+   */
+  @delegate('server')
+  async onUpdateCategories(value: CategoryValue): Promise<void> {
+    const callId = this.callId;
+    if (!callId || !this.cxCallDisposition.getDisposition(callId)) {
+      return;
+    }
+    this.cxCallDisposition.setCallCategories(callId, fromCategoryValue(value));
+    if (this.validated.categories === false) {
+      this.setValidated({ categories: this._hasMandatoryCategories() });
+    }
+  }
 
   @delegate('server')
   async onUpdateSummary(value: string) {
@@ -1195,6 +1268,7 @@ class CxDispositionView extends RcViewModule {
         dispositionName: dispositionItem?.label,
         notes: disposition?.notes,
         summary: this.summary || undefined,
+        categories: this.cxCallDisposition.getCallCategories(this.callId),
       },
     }) ?? false;
   }
@@ -1243,8 +1317,13 @@ class CxDispositionView extends RcViewModule {
     this.setValidated({
       dispositionId: !needsDispositionId || !!saveFields?.dispositionId,
       notes: !this.required.notes || (this.required.notes && !!saveFields?.notes),
+      categories: this._hasMandatoryCategories(),
     });
-    return this.validated.dispositionId && this.validated.notes;
+    return (
+      this.validated.dispositionId &&
+      this.validated.notes &&
+      this.validated.categories !== false
+    );
   }
 
   /**
@@ -1376,6 +1455,8 @@ class CxDispositionView extends RcViewModule {
       validated: this.validated,
       required: this.required,
       dispositionData: this.cxCallDisposition.getDisposition(callId),
+      categoryOptions: this.categoryOptions,
+      categoryValue: this.categoryValue,
       basicInfo: this.basicInfo,
       isInbound: this.isInbound,
       isDisposed: this.cxCallDisposition.isDisposed(callId),
@@ -1428,6 +1509,8 @@ class CxDispositionView extends RcViewModule {
       onBack: () => this.goBack(),
       onUpdateCallLog: (field, value) => this.onUpdateCallLog(field, value),
       onUpdateSummary: (value) => this.onUpdateSummary(value),
+      onUpdateCategories: (value) => this.onUpdateCategories(value),
+      syncCategories: () => this.syncCategories(),
       disposeCall: () => this.disposeCall(),
       validateDisposition: () => this.validateDisposition(),
       submitWrapUp: (input) => this.submitWrapUp(input),
@@ -1464,6 +1547,8 @@ class CxDispositionView extends RcViewModule {
       validated,
       required,
       dispositionData,
+      categoryOptions,
+      categoryValue,
       basicInfo,
       isInbound,
       isDisposed,
@@ -1512,6 +1597,15 @@ class CxDispositionView extends RcViewModule {
     useEffect(() => {
       void this.reset();
     }, [params.id]);
+
+    // The categories of the picked disposition, loading the account's category
+    // groups the first time a disposition allows categories.
+    const dispositionId = dispositionData?.dispositionId;
+    useEffect(() => {
+      if (!isHistoryMode && viewCallId && dispositionId) {
+        void uiFunctions.syncCategories();
+      }
+    }, [viewCallId, dispositionId, isHistoryMode]);
 
     // A history row's recorded disposition lives on its activity record, which
     // is the only source for a call this browser never handled.
@@ -1711,6 +1805,8 @@ class CxDispositionView extends RcViewModule {
           submitBlockedByVoicemailDrop={submitBlockedByVoicemailDrop}
           dispositionPickList={dispositionPickList}
           dispositionData={dispositionData}
+          categoryOptions={categoryOptions}
+          categoryValue={categoryValue}
           validated={validated}
           required={required}
           showSummary={showSummary}
@@ -1721,6 +1817,7 @@ class CxDispositionView extends RcViewModule {
           wrapUp={wrapUp}
           onUpdateCallLog={uiFunctions.onUpdateCallLog}
           onUpdateSummary={uiFunctions.onUpdateSummary}
+          onUpdateCategories={uiFunctions.onUpdateCategories}
           onSubmit={uiFunctions.submitWrapUp}
           onLogLater={uiFunctions.logLater}
           onValidateDisposition={uiFunctions.validateDisposition}

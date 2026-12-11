@@ -12,6 +12,16 @@ export interface CxCallDispositionData {
   dispositionId: string | null;
   notes: string;
   summary: string;
+  /**
+   * The picked categories, comma-joined. `undefined` until they are set for
+   * the current disposition, from the call's preassigned categories.
+   */
+  categoryIds?: string;
+  /**
+   * The preassigned categories within the current disposition's options: the
+   * base of the categories patch sent with the disposition.
+   */
+  initialCategoryIds?: string;
 }
 
 /**

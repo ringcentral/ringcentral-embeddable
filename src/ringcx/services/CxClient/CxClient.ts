@@ -29,6 +29,8 @@ import type {
   CxAuthenticateAgentWithEngageAccessTokenRes,
   CxAuthenticateAgentWithRcAccessTokenRes,
   CxBaseCall,
+  CxCategoryGroup,
+  CxCategoryGroupsResult,
   CxClientCallMapping,
   CxColdTransferCallResponse,
   CxColdTransferIntlCallResponse,
@@ -739,6 +741,7 @@ class CxClient extends RcModule {
     externId,
     leadId,
     requestId = '',
+    categories = '',
   }: CxDispositionCallOptions) {
     return this._sdk.dispositionCall(
       this.decodeUii(uii),
@@ -751,6 +754,7 @@ class CxClient extends RcModule {
       externId,
       leadId,
       requestId,
+      categories,
     );
   }
 
@@ -1902,6 +1906,54 @@ class CxClient extends RcModule {
     } catch (error) {
       this.logger.error('getAgentHistory fail', error);
       throw error;
+    }
+  }
+
+  /**
+   * GET - /omni/config/v1/agents/:agentId/sub-accounts/:accountId/category-groups/with-children
+   *
+   * The account's category groups with their categories, as Agent One loads
+   * them for the disposition form. The HTTP status is returned rather than
+   * thrown, so the caller can refresh an expired Engage token on a 401 and
+   * retry; a failure gives no groups and must not block the disposition.
+   */
+  @delegate('server')
+  async getCategoryGroups(): Promise<CxCategoryGroupsResult> {
+    const { agentId, accountId } = this._sdk.getAgentSettings() ?? {};
+    if (!agentId || !accountId) {
+      return { status: 0, groups: [] };
+    }
+    const authenticateRequest = this._sdk.getAuthenticateRequest();
+    try {
+      const response = await fetch(
+        `${this._options.authHost}/omni/config/v1/agents/${agentId}/sub-accounts/${accountId}/category-groups/with-children`,
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authenticateRequest.engageAccessToken}`,
+          },
+        },
+      );
+      if (!response.ok) {
+        return { status: response.status, groups: [] };
+      }
+      const data: unknown = await response.json();
+      const groups: CxCategoryGroup[] = Array.isArray(data)
+        ? (data as CxCategoryGroup[]).map((group) => ({
+            ...group,
+            id: String(group.id),
+            categories: Array.isArray(group.categories)
+              ? group.categories.map((category) => ({
+                  ...category,
+                  id: String(category.id),
+                }))
+              : [],
+          }))
+        : [];
+      return { status: response.status, groups };
+    } catch (error) {
+      this.logger.error('getCategoryGroups fail', error);
+      return { status: 0, groups: [] };
     }
   }
 
