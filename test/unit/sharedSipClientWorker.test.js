@@ -34,7 +34,8 @@ class TestOutboundMessage {
   }
 
   static fromString(rawMessage) {
-    return new TestOutboundMessage(rawMessage, { CSeq: '1' });
+    const cseq = /^CSeq:\s*(.+)$/im.exec(rawMessage);
+    return new TestOutboundMessage(rawMessage, { CSeq: cseq ? cseq[1].trim() : '1' });
   }
 }
 
@@ -378,6 +379,50 @@ describe('SharedSipClient worker', () => {
       type: 'workerResponse',
       requestId: 'sip-request-error',
       error: 'send failed',
+    });
+  });
+
+  it('resolves a 200 OK sent as a request on the ACK with the same CSeq number', async () => {
+    const { connect, sipClient } = loadWorker();
+    const port = new TestPort('only');
+    const send = jest.fn();
+    connect({ ports: [port] });
+    sipClient.transport = {
+      wsc: { send },
+    };
+
+    // An INVITE without SDP is answered with an offer in the 200 OK, and the
+    // SDP answer comes back in the ACK, so the 200 OK waits for that ACK.
+    const okMessage = 'SIP/2.0 200 OK\r\nCSeq: 102 INVITE\r\n\r\n';
+    const requestPromise = port.receive({
+      type: 'workerRequest',
+      requestId: 'answer-without-sdp',
+      request: {
+        type: 'request',
+        data: okMessage,
+      },
+    });
+    expect(send).toHaveBeenCalledWith(okMessage);
+
+    sipClient.emit(
+      'inboundMessage',
+      new TestInboundMessage('INFO sip:101@sip.example.com SIP/2.0', { CSeq: '103 INFO' }),
+    );
+    await flushPromises();
+    expect(port.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: 'answer-without-sdp' }),
+    );
+
+    sipClient.emit(
+      'inboundMessage',
+      new TestInboundMessage('ACK sip:101@sip.example.com SIP/2.0', { CSeq: '102 ACK' }),
+    );
+    await requestPromise;
+
+    expect(port.postMessage).toHaveBeenCalledWith({
+      type: 'workerResponse',
+      requestId: 'answer-without-sdp',
+      response: 'ACK sip:101@sip.example.com SIP/2.0',
     });
   });
 

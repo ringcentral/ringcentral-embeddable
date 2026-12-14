@@ -783,6 +783,115 @@ describe('Adapter module methods', () => {
     expect(adapter._analytics.track).not.toHaveBeenCalled();
   });
 
+  it('picks a waiting queue call that presence does not list when the host gives its party id', async () => {
+    const adapter = createAdapter();
+    adapter._callingSettings.callingMode = callingModes.webphone;
+    const builtCall = (telephonySessionId, partyId) => ({
+      telephonySessionId,
+      direction: 'Inbound',
+      sipData: { fromTag: partyId, toTag: 'blf' },
+    });
+
+    adapter._onMessage({
+      data: {
+        type: 'rc-adapter-pick-call',
+        extensionId: 'queue-1',
+        telephonySessionId: 's-waiting-2',
+        partyId: 'p-waiting-2-3',
+      },
+    });
+    await Promise.resolve();
+    expect(adapter._webphone.pickGroupCall).toHaveBeenLastCalledWith(
+      'queue-1',
+      builtCall('s-waiting-2', 'p-waiting-2-3'),
+      '+16505550100',
+      'qpk',
+    );
+
+    // The host's `from` (the caller party) gives the call its caller number and name.
+    adapter._onMessage({
+      data: {
+        type: 'rc-adapter-pick-call',
+        extensionId: 'queue-1',
+        telephonySessionId: 's-waiting-4',
+        partyId: 'p-waiting-4-3',
+        from: { phoneNumber: '+16505550199', name: 'Caller Four' },
+      },
+    });
+    await Promise.resolve();
+    expect(adapter._webphone.pickGroupCall).toHaveBeenLastCalledWith(
+      'queue-1',
+      {
+        ...builtCall('s-waiting-4', 'p-waiting-4-3'),
+        from: '+16505550199',
+        fromName: 'Caller Four',
+      },
+      '+16505550100',
+      'qpk',
+    );
+
+    // A `from` without a usable number is ignored, and so is an empty name.
+    await adapter._pickCall('queue-1', 's-waiting-4', 'p-waiting-4-3', { name: 'No Number' });
+    expect(adapter._webphone.pickGroupCall).toHaveBeenLastCalledWith(
+      'queue-1',
+      builtCall('s-waiting-4', 'p-waiting-4-3'),
+      '+16505550100',
+      'qpk',
+    );
+    await adapter._pickCall('queue-1', 's-waiting-4', 'p-waiting-4-3', { phoneNumber: '+16505550199', name: '' });
+    expect(adapter._webphone.pickGroupCall).toHaveBeenLastCalledWith(
+      'queue-1',
+      { ...builtCall('s-waiting-4', 'p-waiting-4-3'), from: '+16505550199' },
+      '+16505550100',
+      'qpk',
+    );
+
+    // A queue the user does not monitor is picked as a queue.
+    await adapter._pickCall('queue-9', 's-waiting-5', 'p-waiting-5-2');
+    expect(adapter._webphone.pickGroupCall).toHaveBeenLastCalledWith(
+      'queue-9',
+      builtCall('s-waiting-5', 'p-waiting-5-2'),
+      '+16505550100',
+      'qpk',
+    );
+
+    // Presence data wins when presence lists the call, `from` included.
+    await adapter._pickCall('queue-1', 'telephony-3', 'p-telephony-3-2', { phoneNumber: '+16505550199' });
+    expect(adapter._webphone.pickGroupCall).toHaveBeenLastCalledWith(
+      'queue-1',
+      { telephonySessionId: 'telephony-3' },
+      '+16505550100',
+      'qpk',
+    );
+    expect(adapter._webphone.pickGroupCall).toHaveBeenCalledTimes(6);
+
+    // Without a party id, or for park locations and group call pickup, the call
+    // must still be listed in presence.
+    adapter._postMessage.mockClear();
+    await adapter._pickCall('queue-1', 's-waiting-2');
+    await adapter._pickCall('queue-1', 's-waiting-2', '');
+    await adapter._pickCall('queue-1', 's-waiting-2', 123);
+    await adapter._pickCall('park-1', 's-parked-2', 'p-parked-2-2');
+    await adapter._pickCall('gcp-1', 's-group-2', 'p-group-2-2');
+    expect(adapter._webphone.pickGroupCall).toHaveBeenCalledTimes(6);
+    expect(adapter._webphone.pickParkLocation).not.toHaveBeenCalled();
+    expect(adapter._postMessage).toHaveBeenCalledTimes(5);
+    expect(adapter._postMessage.mock.calls.every(([message]) => (
+      message.type === 'rc-control-call-error' &&
+      message.error === 'PickError' &&
+      message.message === 'Call not found in monitored extensions'
+    ))).toBe(true);
+
+    // Pickup failures are still reported as PickError.
+    adapter._webphone.pickGroupCall.mockRejectedValueOnce(new Error('pickup rejected'));
+    await adapter._pickCall('queue-1', 's-waiting-3', 'p-waiting-3-2');
+    expect(adapter._postMessage).toHaveBeenLastCalledWith({
+      type: 'rc-control-call-error',
+      error: 'PickError',
+      message: 'pickup rejected',
+    });
+  });
+
   it('controls webphone calls, records, and pick-call flows', async () => {
     const adapter = createAdapter();
     [

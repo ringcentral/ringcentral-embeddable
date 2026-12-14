@@ -357,7 +357,7 @@ export default class Adapter extends AdapterModuleCore {
           this._controlCall(data.callAction, data.callId, data.options);
           break;
         case 'rc-adapter-pick-call':
-          this._pickCall(data.extensionId, data.telephonySessionId);
+          this._pickCall(data.extensionId, data.telephonySessionId, data.partyId, data.from);
           break;
         case 'rc-adapter-logout':
           if (this._auth.loggedIn) {
@@ -1127,7 +1127,7 @@ export default class Adapter extends AdapterModuleCore {
     await this._incomingCallUI.forward(sessionId, forwardNumber);
   }
 
-  async _pickCall(extensionId, telephonySessionId) {
+  async _pickCall(extensionId, telephonySessionId, partyId, from) {
     if (!extensionId || !telephonySessionId) {
       this._postMessage({
         type: 'rc-control-call-error',
@@ -1158,6 +1158,34 @@ export default class Adapter extends AdapterModuleCore {
         activeCall = monitoredExt.presence?.activeCalls?.find(
           (call) => call.telephonySessionId === telephonySessionId
         ) || null;
+      }
+    }
+
+    if (
+      !activeCall &&
+      typeof partyId === 'string' &&
+      partyId.length > 0 &&
+      (!extensionType || extensionType === 'Department')
+    ) {
+      // Call queue presence lists only one of the queue's waiting calls, so the
+      // host can name any waiting call by the queue's party id in its telephony
+      // session. Presence publishes that party id as the call's `sipData.fromTag`
+      // and the constant 'blf' as its `toTag`, which is all the `qpk` pickup
+      // needs. Park locations and group call pickup keep requiring presence.
+      // Without presence the widget doesn't know the caller, so the host can
+      // pass the party's `from` ({ phoneNumber, name }) from the same telephony
+      // session to show the caller instead of the `qpk` pickup target.
+      extensionType = 'Department';
+      activeCall = {
+        telephonySessionId,
+        direction: 'Inbound',
+        sipData: { fromTag: partyId, toTag: 'blf' },
+      };
+      if (from && typeof from.phoneNumber === 'string' && from.phoneNumber.length > 0) {
+        activeCall.from = from.phoneNumber;
+        if (typeof from.name === 'string' && from.name.length > 0) {
+          activeCall.fromName = from.name;
+        }
       }
     }
 
