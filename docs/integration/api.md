@@ -203,6 +203,21 @@ window.addEventListener('message', function(e) {
 });
 ```
 
+### Pick any waiting call from a call queue
+
+Presence for a call queue lists only one of the calls waiting in the queue, so the request above can only pick that one call. To pick any waiting call, also pass `partyId`: the ID of the call queue's party in the call's telephony session. You can get it from [telephony session notifications](https://developers.ringcentral.com/api-reference/Extension-Telephony-Sessions-Event) or the Call Control API.
+
+```js
+document.querySelector("#rc-widget-adapter-frame").contentWindow.postMessage({
+  type: 'rc-adapter-pick-call',
+  extensionId: 'call_queue_extension_id',     // required: extension ID of the call queue
+  telephonySessionId: 'telephony_session_id', // required: telephony session ID of the waiting call
+  partyId: 'call_queue_party_id',             // optional: call queue's party ID in the telephony session
+}, '*');
+```
+
+`partyId` only applies to call queues, and is only used when presence doesn't list the call. When presence lists the call, the widget uses the presence data. With `partyId`, the call queue doesn't need to be in the monitored extensions list, but the user still needs to be a pickup member of the call queue.
+
 ## Embeddable widget
 
 ### Show custom alert message

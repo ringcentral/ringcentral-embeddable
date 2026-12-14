@@ -575,7 +575,10 @@ class SharedWorkerSipClient extends EventEmitter implements SipClient {
     }
     return new Promise<InboundMessage>((resolve) => {
       const messageListener = (inboundMessage: InboundMessage) => {
-        if (inboundMessage.headers.CSeq !== message.headers.CSeq) {
+        // Match on the CSeq sequence number only, like ringcentral-web-phone's
+        // DefaultSipClient: the ACK to a 2xx reply sent with `request()` carries
+        // the same number with method ACK (RFC 3261 13.2.2.4).
+        if (getCSeqNumber(inboundMessage.headers.CSeq) !== getCSeqNumber(message.headers.CSeq)) {
           return;
         }
         if (inboundMessage.subject.startsWith("SIP/2.0 100 ")) {
@@ -587,6 +590,13 @@ class SharedWorkerSipClient extends EventEmitter implements SipClient {
       this.on("inboundMessage", messageListener);
     });
   }
+}
+
+/**
+ * Returns the sequence number of a CSeq header, e.g. "102 INVITE" -> "102".
+ */
+function getCSeqNumber(cseq: string | undefined): string {
+  return (cseq ?? '').trim().split(/\s+/)[0];
 }
 
 const sipClient = new SharedWorkerSipClient();

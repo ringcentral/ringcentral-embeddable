@@ -357,7 +357,7 @@ export default class Adapter extends AdapterModuleCore {
           this._controlCall(data.callAction, data.callId, data.options);
           break;
         case 'rc-adapter-pick-call':
-          this._pickCall(data.extensionId, data.telephonySessionId);
+          this._pickCall(data.extensionId, data.telephonySessionId, data.partyId);
           break;
         case 'rc-adapter-logout':
           if (this._auth.loggedIn) {
@@ -1127,7 +1127,7 @@ export default class Adapter extends AdapterModuleCore {
     await this._incomingCallUI.forward(sessionId, forwardNumber);
   }
 
-  async _pickCall(extensionId, telephonySessionId) {
+  async _pickCall(extensionId, telephonySessionId, partyId) {
     if (!extensionId || !telephonySessionId) {
       this._postMessage({
         type: 'rc-control-call-error',
@@ -1159,6 +1159,25 @@ export default class Adapter extends AdapterModuleCore {
           (call) => call.telephonySessionId === telephonySessionId
         ) || null;
       }
+    }
+
+    if (
+      !activeCall &&
+      typeof partyId === 'string' &&
+      partyId.length > 0 &&
+      (!extensionType || extensionType === 'Department')
+    ) {
+      // Call queue presence lists only one of the queue's waiting calls, so the
+      // host can name any waiting call by the queue's party id in its telephony
+      // session. Presence publishes that party id as the call's `sipData.fromTag`
+      // and the constant 'blf' as its `toTag`, which is all the `qpk` pickup
+      // needs. Park locations and group call pickup keep requiring presence.
+      extensionType = 'Department';
+      activeCall = {
+        telephonySessionId,
+        direction: 'Inbound',
+        sipData: { fromTag: partyId, toTag: 'blf' },
+      };
     }
 
     if (!activeCall) {
