@@ -69,7 +69,33 @@ export class ConferenceCall extends ConferenceCallBase {
           multiple: true,
         },
       );
+      this._clearStaleMergingStatus();
+      watch(
+        this,
+        () => this._getWebphoneSessionCount(),
+        () => {
+          this._clearStaleMergingStatus();
+        },
+      );
     }
+  }
+
+  _getWebphoneSessionCount(): number {
+    return this._deps.webphone.sessions?.length ?? 0;
+  }
+
+  /**
+   * A merge always involves a live webphone session. A merging flag restored
+   * from storage, or left behind by an interrupted merge (popup closed or
+   * reloaded mid-merge), would otherwise keep the call control page under the
+   * merging spinner on every following call.
+   */
+  _clearStaleMergingStatus() {
+    if (!this.isMerging || this._getWebphoneSessionCount() > 0) {
+      return;
+    }
+    this.setIsMerging(false);
+    this.setMergingPair({});
   }
 
   _initMultipleTabsStateSyncing() {
