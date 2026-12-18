@@ -229,12 +229,7 @@ export class Conversations extends ConversationsBase {
           recordsLength &&
           this._perPage * this.currentPage <
             recordsLength + this.filteredConversations.length;
-        this._fetchOldConversationsSuccess(
-          this._deps.messageStore.normalizeSharedVoicemailRecords
-            ? this._deps.messageStore.normalizeSharedVoicemailRecords(records)
-            : records,
-          isIncreaseCurrentPage,
-        );
+        this._fetchOldConversationsSuccess(records, isIncreaseCurrentPage);
       }
     } catch (e: any /** TODO: confirm with instanceof */) {
       if (typeFilter === this.typeFilter && currentPage === this.currentPage) {

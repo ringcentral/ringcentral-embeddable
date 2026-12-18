@@ -27,7 +27,6 @@ jest.mock('../../src/components/MainViewPanel/i18n', () => ({
 const {
   SHARED_VOICEMAIL_EVENT_FILTER,
   isSharedVoicemailEvent,
-  normalizeSharedVoicemailRecord,
 } = require('../../src/lib/sharedVoicemail');
 const { MessageStore } = require('../../src/modules/MessageStore');
 const { Conversations } = require('../../src/modules/Conversations');
@@ -177,33 +176,6 @@ describe('shared voicemail helpers', () => {
     expect(isSharedVoicemailEvent('/restapi/v1.0/account/~/extension/~/shared-voicemail-x')).toBe(false);
     expect(isSharedVoicemailEvent(undefined)).toBe(false);
   });
-
-  it('rewrites owner extension URIs and fills owner name', () => {
-    const record = createSharedVoicemailRecord();
-    const normalized = normalizeSharedVoicemailRecord(record, MY_EXTENSION_ID, {
-      [OWNER_EXTENSION_ID]: 'Front Desk',
-    });
-
-    expect(normalized.uri).toBe('https://platform.ringcentral.com/restapi/v1.0/account/1/extension/101/message-store/3001');
-    expect(normalized.attachments[0].uri).toBe(
-      'https://media.ringcentral.com/restapi/v1.0/account/1/extension/101/message-store/3001/content/4001',
-    );
-    expect(normalized.owner).toEqual({ extensionId: OWNER_EXTENSION_ID, name: 'Front Desk' });
-    // does not mutate the input
-    expect(record.uri).toContain(`/extension/${OWNER_EXTENSION_ID}/`);
-  });
-
-  it('keeps personal records and existing owner names unchanged', () => {
-    const personal = { id: 1, uri: 'https://platform/extension/101/message-store/1' };
-    expect(normalizeSharedVoicemailRecord(personal, MY_EXTENSION_ID)).toBe(personal);
-
-    const named = createSharedVoicemailRecord({
-      owner: { extensionId: OWNER_EXTENSION_ID, name: 'Server Name' },
-    });
-    expect(normalizeSharedVoicemailRecord(named, MY_EXTENSION_ID, {
-      [OWNER_EXTENSION_ID]: 'Grant Name',
-    }).owner.name).toBe('Server Name');
-  });
 });
 
 describe('MessageStore shared voicemail', () => {
@@ -291,21 +263,25 @@ describe('MessageStore shared voicemail', () => {
     })._shouldForceFullSync()).toBe(false);
   });
 
-  it('runs a full sync with normalized records', async () => {
+  it('runs a full sync when the stored owner does not match shared access', async () => {
     const store = createMessageStore({
       syncInfo: { syncToken: 'token', owner: 'Personal' },
     });
+    const record = createSharedVoicemailRecord({
+      owner: { extensionId: OWNER_EXTENSION_ID, name: 'Front Desk' },
+    });
     store._syncFunction = jest.fn(async () => ({
-      records: [createSharedVoicemailRecord()],
+      records: [record],
       syncInfo: { syncToken: 'new-token', owner: 'Any' },
     }));
 
     await store._syncData();
 
     expect(store._syncFunction).toHaveBeenCalledWith(expect.objectContaining({ syncToken: null }));
-    const [{ records }] = store._processRawConversationStore.mock.calls[0];
-    expect(records[0].attachments[0].uri).toContain(`/extension/${MY_EXTENSION_ID}/`);
-    expect(records[0].owner.name).toBe('Front Desk');
+    const [{ records, isFSyncSuccess }] = store._processRawConversationStore.mock.calls[0];
+    expect(isFSyncSuccess).toBe(true);
+    // REST records are stored as is: owner URIs work for co-recipients
+    expect(records[0]).toBe(record);
   });
 
   it('pushes a new shared voicemail at once, keyed by message id', () => {
@@ -318,8 +294,8 @@ describe('MessageStore shared voicemail', () => {
     const [[pushed]] = pushMessages.mock.calls[0];
     expect(pushed.id).toBe(3001);
     expect(pushed.eventType).toBeUndefined();
-    expect(pushed.uri).toContain(`/extension/${MY_EXTENSION_ID}/`);
-    expect(pushed.attachments[0].uri).toContain(`/extension/${MY_EXTENSION_ID}/`);
+    // owner extension URIs are kept: they work for co-recipients
+    expect(pushed.attachments[0].uri).toContain(`/extension/${OWNER_EXTENSION_ID}/`);
     expect(pushed.owner).toEqual({ extensionId: OWNER_EXTENSION_ID, name: 'Front Desk' });
     expect(normalizeRecord(pushed).conversationId).toBe('3001');
 
@@ -440,36 +416,6 @@ describe('MessageStore shared voicemail', () => {
     expect(data.conversationList.map((item) => item.id)).toEqual(['3002']);
   });
 
-  it('normalizes read/unread API responses pushed into the store', () => {
-    const store = createMessageStore();
-    // Real `PUT message-store/{id}` response shape: `uri` is on my extension,
-    // attachment URIs stay on the box owner's extension.
-    const response = {
-      ...createSharedVoicemailRecord(),
-      uri: `https://platform.example.com/restapi/v1.0/account/1/extension/${MY_EXTENSION_ID}/message-store/3001`,
-      readStatus: 'Read',
-      owner: { extensionId: OWNER_EXTENSION_ID, name: 'Front Desk', extensionType: 'Department' },
-    };
-    const callQueueSms = {
-      id: 4001,
-      type: messageTypes.sms,
-      uri: `https://platform.example.com/restapi/v1.0/account/1/extension/${OWNER_EXTENSION_ID}/message-store/4001`,
-      owner: { extensionId: OWNER_EXTENSION_ID, name: 'Support queue' },
-      conversation: { id: '5001' },
-    };
-
-    store.pushMessages([response, callQueueSms]);
-
-    const [{ records }] = store._processRawConversationStore.mock.calls[0];
-    expect(records[0].uri).toBe(response.uri);
-    expect(records[0].attachments.every(
-      (attachment) => attachment.uri.includes(`/extension/${MY_EXTENSION_ID}/`),
-    )).toBe(true);
-    expect(records[0].owner.name).toBe('Front Desk');
-    expect(records[1]).toBe(callQueueSms);
-    expect(store._dispatchMessageHandlers).toHaveBeenCalledWith(records);
-  });
-
   it('routes shared voicemail subscription messages to the handler', () => {
     const store = createMessageStore();
     const handler = jest.spyOn(store, '_handleSharedVoicemailNotification').mockImplementation(() => {});
@@ -543,10 +489,6 @@ function createConversations(overrides = {}) {
         hasSharedVoicemailAccess,
         hasSharedVoicemailPermission,
         sharedSmsConversations: [],
-        normalizeSharedVoicemailRecords: jest.fn((items) => items.map((item) => ({
-          ...item,
-          normalized: true,
-        }))),
       },
       messageThreads: { threads: [] },
     },
@@ -587,7 +529,7 @@ describe('Conversations shared voicemail', () => {
     expect(conversations.pagingConversations.map((c) => c.id)).toEqual(['personal']);
   });
 
-  it('loads older personal and shared voicemails and normalizes them', async () => {
+  it('loads older personal and shared voicemails', async () => {
     const conversations = createConversations({
       records: [{ id: 'older', owner: { extensionId: '202' } }],
     });
@@ -599,7 +541,7 @@ describe('Conversations shared voicemail', () => {
       owner: 'Any',
     }));
     expect(conversations._fetchOldConversationsSuccess).toHaveBeenCalledWith(
-      [{ id: 'older', owner: { extensionId: '202' }, normalized: true }],
+      [{ id: 'older', owner: { extensionId: '202' } }],
       expect.anything(),
     );
   });

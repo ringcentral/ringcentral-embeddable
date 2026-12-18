@@ -18,7 +18,6 @@ import { messageIsDeleted } from '@ringcentral-integration/commons/lib/messageHe
 import {
   SHARED_VOICEMAIL_EVENT_FILTER,
   isSharedVoicemailEvent,
-  normalizeSharedVoicemailRecord,
 } from '../../lib/sharedVoicemail';
 
 import type {
@@ -190,24 +189,6 @@ export class MessageStore extends MessageStoreBase {
     }, {} as Record<string, string>);
   }
 
-  /**
-   * Rewrite shared voicemail URIs to the current extension and fill owner name.
-   */
-  normalizeSharedVoicemailRecords<T extends { owner?: any }>(records: T[] = []): T[] {
-    if (!records || records.length === 0) {
-      return records;
-    }
-    if (!records.some((record: any) => record?.owner?.extensionId && record.type === messageTypes.voiceMail)) {
-      return records;
-    }
-    const ownerNames = this.sharedVoicemailOwnerNames;
-    return records.map((record) => normalizeSharedVoicemailRecord(
-      record as any,
-      this._deps.auth.ownerId,
-      ownerNames,
-    ));
-  }
-
   _findStoredMessage(messageId: number) {
     const conversationStore = this.conversationStore || {};
     const conversationIds = Object.keys(conversationStore);
@@ -244,12 +225,19 @@ export class MessageStore extends MessageStoreBase {
         owner: { ...stored.owner, ...record.owner },
       }]);
     } else if (record.creationTime && !messageIsDeleted(record)) {
-      const [message] = this.normalizeSharedVoicemailRecords([{ ...record, id }]);
-      // A synced record with the same lastModifiedTime does not replace a stored
-      // one, so only push when the box name is known; otherwise let the re-sync
-      // add it (the passive sync also dispatches the new message handlers).
-      if (!message.owner || message.owner.name) {
-        this.pushMessages([message]);
+      const ownerId = record.owner?.extensionId;
+      const ownerName = record.owner?.name ||
+        (ownerId && this.sharedVoicemailOwnerNames[String(ownerId)]);
+      // Push bodies have no owner name. A synced record with the same
+      // lastModifiedTime does not replace a stored one, so only push when the
+      // box name is known; otherwise let the re-sync add it (the passive sync
+      // also dispatches the new message handlers).
+      if (!ownerId || ownerName) {
+        this.pushMessages([{
+          ...record,
+          id,
+          ...(ownerId ? { owner: { ...record.owner, name: ownerName } } : {}),
+        }]);
       }
     }
     this._scheduleSharedVoicemailSync();
@@ -373,9 +361,7 @@ export class MessageStore extends MessageStoreBase {
         }
       }
       if (this._deps.auth.ownerId === ownerId) {
-        const records = this.normalizeSharedVoicemailRecords(
-          this._messagesFilter(data.records),
-        );
+        const records = this._messagesFilter(data.records);
         const isFSyncSuccess = !syncToken;
         // this is only executed in passive sync mode (aka. invoked by subscription)
         // if (passive) {
@@ -411,10 +397,7 @@ export class MessageStore extends MessageStoreBase {
     }
   }
 
-  override async pushMessages(rawRecords) {
-    // Also covers upstream read/unread updates, whose API response keeps
-    // attachment URIs on the shared voicemail box owner's extension.
-    const records = this.normalizeSharedVoicemailRecords(rawRecords);
+  override async pushMessages(records) {
     this._deps.dataFetcherV2.updateData(
       this._source,
       {
