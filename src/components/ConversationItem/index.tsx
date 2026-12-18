@@ -18,6 +18,8 @@ import type { ContactDisplayItemProps } from '@ringcentral-integration/widgets/c
 
 import i18n from '@ringcentral-integration/widgets/components/MessageItem/i18n';
 import actionI18n from '@ringcentral-integration/widgets/components/ActionMenuList/i18n';
+import { format } from '@ringcentral-integration/utils';
+import conversationItemI18n from './i18n';
 import styles from '@ringcentral-integration/widgets/components/MessageItem/styles.scss';
 
 import { ContactAvatar } from '../ContactAvatar';
@@ -676,7 +678,16 @@ export function ConversationItem({
               }
               {
                 owner && (
-                  <span className="conversation-item-owner">
+                  <span
+                    className="conversation-item-owner"
+                    title={
+                      type === messageTypes.voiceMail && owner.name
+                        ? format(conversationItemI18n.getString('sharedBy', currentLocale), {
+                          ownerName: owner.name,
+                        })
+                        : undefined
+                    }
+                  >
                     {owner.name}
                   </span>
                 )
@@ -725,10 +736,14 @@ export function ConversationItem({
                 deleteMessage(conversationId)
               }}
               keepMounted={false}
-              title={actionI18n.getString(
-                type == messageTypes.fax ? 'sureToDeleteFax' : 'sureToDeleteVoiceMail',
-                currentLocale
-              )}
+              title={
+                type == messageTypes.voiceMail && owner
+                  ? conversationItemI18n.getString('sureToDeleteSharedVoiceMail', currentLocale)
+                  : actionI18n.getString(
+                    type == messageTypes.fax ? 'sureToDeleteFax' : 'sureToDeleteVoiceMail',
+                    currentLocale
+                  )
+              }
             />
           ) : null
       }

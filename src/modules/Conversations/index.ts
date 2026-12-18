@@ -65,6 +65,14 @@ export class Conversations extends ConversationsBase {
     this.updateSearchFilter('All');
   }
 
+  get hasSharedVoicemailPermission() {
+    return !!this._deps.messageStore.hasSharedVoicemailPermission;
+  }
+
+  get hasSharedVoicemailAccess() {
+    return !!this._deps.messageStore.hasSharedVoicemailAccess;
+  }
+
   @state
   searchFilter = 'All';
 
@@ -108,6 +116,10 @@ export class Conversations extends ConversationsBase {
       searchFiltered = searchFiltered.filter((conversation) => {
         if (this.searchFilter === 'Unread') {
           return conversation.unreadCounts > 0;
+        }
+        if (this.searchFilter === 'Shared') {
+          // shared voicemail box messages
+          return !!conversation.owner;
         }
         if (this.searchFilter === 'UnLogged') {
           return (
@@ -169,8 +181,8 @@ export class Conversations extends ConversationsBase {
     if (this.loadingOldConversations) {
       return;
     }
-    if (this.ownerFilter === 'Threads') {
-      return;
+    if (this.ownerFilter === 'Threads' && this.typeFilter === messageTypes.text) {
+      return; // Threads have their own history loading
     }
     this._updateFetchConversationsStatus(conversationsStatus.fetching);
     let dateFrom = new Date();
@@ -197,6 +209,10 @@ export class Conversations extends ConversationsBase {
     } else if (typeFilter !== messageTypes.all) {
       params.messageType = [typeFilter];
     }
+    if (typeFilter === messageTypes.voiceMail && this.hasSharedVoicemailPermission) {
+      // message-store returns personal messages only by default
+      params.owner = this.searchFilter === 'Shared' ? 'Shared' : 'Any';
+    }
     if (this.searchFilter === 'Unread') {
       params.readStatus = ['Unread'];
     }
@@ -213,7 +229,12 @@ export class Conversations extends ConversationsBase {
           recordsLength &&
           this._perPage * this.currentPage <
             recordsLength + this.filteredConversations.length;
-        this._fetchOldConversationsSuccess(records, isIncreaseCurrentPage);
+        this._fetchOldConversationsSuccess(
+          this._deps.messageStore.normalizeSharedVoicemailRecords
+            ? this._deps.messageStore.normalizeSharedVoicemailRecords(records)
+            : records,
+          isIncreaseCurrentPage,
+        );
       }
     } catch (e: any /** TODO: confirm with instanceof */) {
       if (typeFilter === this.typeFilter && currentPage === this.currentPage) {

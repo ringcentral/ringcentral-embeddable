@@ -17,6 +17,7 @@ import { ActionMenu } from '../ActionMenu';
 import { Detail } from '../ConversationItem/Detail';
 import { AudioPlayer } from '../AudioPlayer';
 import { ConfirmDialog } from '../ConfirmDialog';
+import conversationItemI18n from '../ConversationItem/i18n';
 import { ContactAvatar } from '../ContactAvatar';
 
 import {
@@ -304,6 +305,7 @@ export function MessageDetailsPanel({
     voicemailAttachment,
     faxAttachment,
     self,
+    owner,
   } = message;
 
   let disableLinks = parentDisableLinks;
@@ -571,10 +573,14 @@ export function MessageDetailsPanel({
                 deleteMessage(conversationId);
               }}
               keepMounted={false}
-              title={actionI18n.getString(
-                type == messageTypes.fax ? 'sureToDeleteFax' : 'sureToDeleteVoiceMail',
-                currentLocale
-              )}
+              title={
+                isVoicemail && owner
+                  ? conversationItemI18n.getString('sureToDeleteSharedVoiceMail', currentLocale)
+                  : actionI18n.getString(
+                    type == messageTypes.fax ? 'sureToDeleteFax' : 'sureToDeleteVoiceMail',
+                    currentLocale
+                  )
+              }
             />
           ) : null
       }

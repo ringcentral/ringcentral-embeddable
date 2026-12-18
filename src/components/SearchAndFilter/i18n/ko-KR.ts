@@ -6,4 +6,5 @@ export default {
   UnLogged: '기록 안 됨',
   Logged: '기록됨',
   Unread: '읽지 않음',
+  Shared: '공유',
 };

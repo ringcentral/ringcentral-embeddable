@@ -157,8 +157,19 @@ export class AppFeatures extends AppFeaturesBase {
     );
   }
 
+  get hasSharedVoicemailPermission() {
+    return (
+      this.config.SharedMessages &&
+      (this._deps.extensionFeatures.features?.Voicemail?.available ?? false) &&
+      (this._deps.extensionFeatures.features?.SharedVoicemail?.available ?? false)
+    );
+  }
+
   get hasSharedMessageStorePermission() {
-    return this.hasCallQueueSmsRecipientPermission;
+    return (
+      this.hasCallQueueSmsRecipientPermission ||
+      this.hasSharedVoicemailPermission
+    );
   }
 
   @state
