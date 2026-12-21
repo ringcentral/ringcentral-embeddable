@@ -6,4 +6,5 @@ export default {
   UnLogged: 'Unlogged',
   Logged: 'Logged',
   Unread: 'Unread',
+  Shared: 'Shared',
 };
