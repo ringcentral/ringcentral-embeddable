@@ -14,4 +14,5 @@ export interface EmbeddableFeatureConfiguration
   SignUpButton?: boolean;
   SMSTemplate?: boolean;
   VoicemailDrop?: boolean;
+  VoicemailDropAgent?: boolean;
 }

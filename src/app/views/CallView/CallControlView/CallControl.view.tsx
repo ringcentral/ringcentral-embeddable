@@ -139,8 +139,9 @@ export class CallControlView extends CallControlViewBase {
       webphoneSession: this._webphone.sessions.find(
         (item) => item.partyData?.sessionId === telephonySessionId,
       ) as VoicemailDropSession | undefined,
-      hasVoicemailDropPermission:
-        this._voicemailDrop.hasVoicemailDropPermission,
+      // Local messages are on, or the agent service lists some for the
+      // account.
+      hasVoicemailDropPermission: this._voicemailDrop.canDropVoicemailOnCall,
       flipNumbers: this._flipForwardingNumber.flipNumbers,
     }));
     const isOnHold = session?.isOnHold ?? false;

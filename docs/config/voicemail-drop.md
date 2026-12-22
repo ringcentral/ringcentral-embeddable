@@ -98,6 +98,65 @@ Messages without a valid `uri` or a `label` are ignored. If `data` is not an arr
 
 The widget requests the list when the user opens the voicemail drop settings page or the voicemail drop message list on a call. The messages are listed after the user's own messages, marked as "Provided by an external service". Users can play them but can't edit or delete them in the widget.
 
+## Cloud messages (Experimental)
+
+<!-- md:version 3.1.0 -->
+
+With `enableVoicemailDropAgent=1`, the widget also offers the account's **cloud messages**: messages an account admin records once for everyone in the Voicemail Drop Agent service. The admin manages them in the service's admin portal, not in the widget.
+
+=== "Javascript"
+
+    ```js
+    <script>
+      (function() {
+        var rcs = document.createElement("script");
+        rcs.src = "https://apps.ringcentral.com/integration/ringcentral-embeddable/3.x/adapter.js?enableSideWidget=1&enableVoicemailDropAgent=1";
+        var rcs0 = document.getElementsByTagName("script")[0];
+        rcs0.parentNode.insertBefore(rcs, rcs0);
+      })();
+    </script>
+    ```
+
+=== "iframe"
+
+    ```html
+    <iframe width="300" height="500" id="rc-widget" allow="microphone"
+      src="https://apps.ringcentral.com/integration/ringcentral-embeddable/3.x/app.html?enableSideWidget=1&enableVoicemailDropAgent=1">
+    </iframe>
+    ```
+
+### Turn cloud messages on or off at run time
+
+If your app decides per account, for example from a setting the admin turns on in your own admin console, load the widget without `enableVoicemailDropAgent` and send `voicemailDropAgent` once the user is signed in:
+
+```js
+document.querySelector("#rc-widget-adapter-frame").contentWindow.postMessage({
+  type: 'rc-adapter-update-features-flags',
+  voicemailDropAgent: true, // false turns cloud messages off again
+}, '*');
+```
+
+When it is turned on, the widget loads the account's cloud messages. When it is turned off, it drops the list and hides cloud messages; local messages are not affected.
+
+!!! warning "Each message replaces the earlier ones"
+    `rc-adapter-update-features-flags` doesn't merge: every message replaces the flags set by the one before it. If you also use it for other flags, such as `text` or `meetings`, send them all in the same message.
+
+How a cloud message is dropped:
+
+- The user picks a cloud message on an outbound call. The widget checks that the service can take the call, then transfers the call to the message. The user's call ends at once, and they can start the next call.
+- The service waits for the voicemail greeting to end and leaves the message. The widget says the message is being delivered; it doesn't report the result.
+- If the service can't take the call right now, the widget doesn't transfer it: the user stays on the call and sees that voicemail drop is unavailable.
+
+Limits:
+
+- RingEX calls on the widget's own phone (browser calling), and outbound [RingCX calls](#voicemail-drop-on-ringcx-calls-experimental) (experimental). On a RingCX call the widget cold-transfers the call to the message's RingEX extension, so the agent is off the call at once and goes on to disposition. This needs `enableRingCX=1`, and the RingCX account linked to the user's RingEX account.
+- The widget loads the list with the user's RingCentral access token and keeps it in memory only. On an account where the admin has not set up the service, the drop button is hidden and the settings page says so.
+- The "Silence before sending" setting applies to local messages only. For cloud messages, the account admin sets it in the service.
+
+### Cloud and local messages together
+
+Set both `enableVoicemailDrop=1` and `enableVoicemailDropAgent=1` to offer both. The settings page and the message list on a call show one list, cloud messages first, each tagged **Cloud** or **Local**. The tag tells the user what happens: a cloud message takes the call over, a local message plays from the widget.
+
 ## RingEX and RingCX calls
 
 | | RingEX call | RingCX call |

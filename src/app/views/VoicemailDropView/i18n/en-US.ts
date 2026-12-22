@@ -46,4 +46,21 @@ export default {
   externalMessageFrom: 'Provided by {name}',
   play: 'Play {name}',
   stop: 'Stop {name}',
+  cloudSource: 'Cloud',
+  localSource: 'Local',
+  noCloudMessagesDescription:
+    'Your admin has not added any messages yet.',
+  agentLoadFailed: 'Cloud messages could not be loaded.',
+  agentNotReady:
+    'Voicemail drop is unavailable right now. You are still on the call.',
+  agentMessageUnavailable:
+    'This message is no longer available. You are still on the call.',
+  agentDropStarted: 'Your message is being delivered.',
+  cloudMessagesInfo: 'Managed by your admin',
+  cloudNotSetUp:
+    'Cloud messages are not set up for your account. Ask your admin.',
+  refreshCloudMessages: 'Refresh cloud messages',
+  retry: 'Retry',
+  silenceDurationLocalOnly:
+    'Applies to local messages. Your admin sets it for cloud messages.',
 } as const;

@@ -55,6 +55,7 @@ interface UrlParams {
   enableAudioInitPrompt?: boolean;
   enableLoadMoreCalls?: boolean;
   enableVoicemailDrop?: boolean;
+  enableVoicemailDropAgent?: boolean;
   enableSMSTemplate?: boolean;
   enableSharedMessages?: boolean;
   defaultCallWith?: string;
@@ -129,6 +130,9 @@ function readUrlParams(): UrlParams {
     enableAudioInitPrompt: parseBooleanParam(params.enableAudioInitPrompt),
     enableLoadMoreCalls: parseBooleanParam(params.enableLoadMoreCalls),
     enableVoicemailDrop: parseBooleanParam(params.enableVoicemailDrop),
+    enableVoicemailDropAgent: parseBooleanParam(
+      params.enableVoicemailDropAgent,
+    ),
     enableSMSTemplate: parseBooleanParam(params.enableSMSTemplate),
     enableSharedMessages: parseBooleanParam(params.enableSharedMessages),
     defaultCallWith: params.defaultCallWith || undefined,
@@ -263,6 +267,7 @@ export const createApp = async (
     enableAudioInitPrompt: urlParams.enableAudioInitPrompt,
     enableLoadMoreCalls: urlParams.enableLoadMoreCalls,
     enableVoicemailDrop: urlParams.enableVoicemailDrop,
+    enableVoicemailDropAgent: urlParams.enableVoicemailDropAgent,
     enableSMSTemplate: urlParams.enableSMSTemplate,
     enableSharedMessages: urlParams.enableSharedMessages,
     defaultCallWith: urlParams.defaultCallWith,

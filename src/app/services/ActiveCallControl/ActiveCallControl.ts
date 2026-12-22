@@ -1200,6 +1200,29 @@ export class ActiveCallControl extends ActiveCallControlBase {
     }
   }
 
+   @delegate('server')
+  async transferToExtensionId(extensionId: string, telephonySessionId: string) {
+    const partyData = this.getWebphonePartyData(telephonySessionId);
+    if (!partyData) {
+      this.logger.error('transferToExtensionId: no web phone party for this call');
+      return false;
+    }
+    try {
+      this.setCallControlBusyTimestamp();
+      await this._client.service.platform().post(
+        `/restapi/v1.0/account/~/telephony/sessions/${partyData.sessionId}/parties/${partyData.partyId}/transfer`,
+        { extensionId },
+      );
+      this._toast.success({ message: activeCallControlT('transferCompleted') });
+      return true;
+    } catch (error: unknown) {
+      this.logger.error('transferToExtensionId failed', error);
+      return false;
+    } finally {
+      this.clearCallControlBusyTimestamp();
+    }
+  }
+
   @track(trackEvents.transfer)
   @delegate('server')
   async transfer(transferNumber: string, telephonySessionId: string) {

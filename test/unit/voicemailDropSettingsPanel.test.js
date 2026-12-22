@@ -240,4 +240,114 @@ describe('VoicemailDropSettingsPanel', () => {
     render(<VoicemailDropSettingsPanel {...props} />);
     expect(screen.getByRole('button', { name: 'addMessage' })).toBeDisabled();
   });
+
+  describe('cloud messages', () => {
+    const cloudTargets = [
+      { messageId: 'c1', label: 'Cloud intro', durationSeconds: 21.4, extensionNumber: '8001' },
+      { messageId: 'c2', label: 'Cloud follow-up', extensionNumber: '8002' },
+    ];
+    const localMessages = [{ id: 'l1', label: 'Local greeting', fileName: 'local.mp3' }];
+
+    test('lists cloud messages read-only before local ones, tagged when both are on', async () => {
+      const props = createProps({
+        messages: localMessages,
+        agentEnabled: true,
+        agentTargets: cloudTargets,
+        agentStatus: 'available',
+        onLoadAgent: jest.fn(async () => {}),
+      });
+      render(<VoicemailDropSettingsPanel {...props} />);
+
+      await waitFor(() => expect(props.onLoadAgent).toHaveBeenCalledTimes(1));
+      const rows = screen.getAllByText(/Cloud intro|Cloud follow-up|Local greeting/);
+      expect(rows.map((row) => row.textContent)).toEqual([
+        'Cloud intro',
+        'Cloud follow-up',
+        'Local greeting',
+      ]);
+      expect(screen.getByText('cloudMessagesInfo · 0:21')).toBeInTheDocument();
+      expect(screen.getByText('cloudMessagesInfo')).toBeInTheDocument();
+      expect(screen.getAllByTestId('voicemailDropSource-agent')).toHaveLength(2);
+      expect(screen.getAllByTestId('voicemailDropSource-local')).toHaveLength(1);
+      // Only the local message has edit and delete; only it has a preview.
+      expect(screen.getAllByRole('button', { name: /^edit/ })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: /^delete/ })).toHaveLength(1);
+      expect(AudioPreview).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('silenceDurationLocalOnly')).toBeInTheDocument();
+    });
+
+    test('with cloud messages only, hides local messages, adding, and the silence setting', () => {
+      const props = createProps({
+        messages: localMessages,
+        localEnabled: false,
+        agentEnabled: true,
+        agentTargets: cloudTargets,
+        agentStatus: 'available',
+      });
+      render(<VoicemailDropSettingsPanel {...props} />);
+
+      expect(screen.getByText('Cloud intro')).toBeInTheDocument();
+      expect(screen.queryByText('Local greeting')).toBeNull();
+      expect(screen.queryByTestId('voicemailDropSource-agent')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'addMessage' })).toBeNull();
+      expect(screen.queryByRole('slider')).toBeNull();
+    });
+
+    test('explains an account without the service, and a failed load', () => {
+      const props = createProps({
+        localEnabled: false,
+        agentEnabled: true,
+        agentStatus: 'unavailable',
+      });
+      const { rerender } = render(<VoicemailDropSettingsPanel {...props} />);
+      expect(screen.getByText('cloudNotSetUp')).toBeInTheDocument();
+      expect(screen.getByText('noCloudMessagesDescription')).toBeInTheDocument();
+
+      rerender(<VoicemailDropSettingsPanel {...props} agentStatus="failed" />);
+      expect(screen.getByText('agentLoadFailed')).toBeInTheDocument();
+      expect(screen.queryByText('cloudNotSetUp')).toBeNull();
+    });
+
+    test('ignores a rejected cloud load or refresh: the status shows the failure', async () => {
+      const failure = new Error('transport timed out');
+      const props = createProps({
+        agentEnabled: true,
+        agentStatus: 'failed',
+        onLoadAgent: jest.fn(() => Promise.reject(failure)),
+        onRefreshAgent: jest.fn(() => Promise.reject(failure)),
+      });
+      const unhandled = jest.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        render(<VoicemailDropSettingsPanel {...props} />);
+        fireEvent.click(screen.getByTestId('voicemailDropRefreshCloud'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(props.onLoadAgent).toHaveBeenCalledTimes(1);
+        expect(props.onRefreshAgent).toHaveBeenCalledTimes(1);
+        expect(unhandled).not.toHaveBeenCalled();
+        expect(screen.getByText('agentLoadFailed')).toBeInTheDocument();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+    });
+
+    test('reloads cloud messages from the refresh button', () => {
+      const props = createProps({
+        agentEnabled: true,
+        agentStatus: 'available',
+        onRefreshAgent: jest.fn(async () => {}),
+      });
+      render(<VoicemailDropSettingsPanel {...props} />);
+      fireEvent.click(screen.getByTestId('voicemailDropRefreshCloud'));
+      expect(props.onRefreshAgent).toHaveBeenCalledTimes(1);
+    });
+
+    test('without the agent flag, shows no cloud controls and does not load them', () => {
+      const props = createProps({ onLoadAgent: jest.fn(async () => {}) });
+      render(<VoicemailDropSettingsPanel {...props} />);
+      expect(screen.queryByTestId('voicemailDropRefreshCloud')).toBeNull();
+      expect(screen.queryByText('silenceDurationLocalOnly')).toBeNull();
+      expect(props.onLoadAgent).not.toHaveBeenCalled();
+    });
+  });
 });

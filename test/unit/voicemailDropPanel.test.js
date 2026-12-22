@@ -3,11 +3,19 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { VoicemailDropPanel } from '../../src/app/views/VoicemailDropView/VoicemailDropPanel';
 
+function localItem(id, label) {
+  return { key: `local:${id}`, source: 'local', id, label };
+}
+
+function agentItem(id, label) {
+  return { key: `agent:${id}`, source: 'agent', id, label };
+}
+
 function createProps(overrides = {}) {
   return {
-    messages: [],
+    items: [],
     onClose: jest.fn(),
-    onDrop: jest.fn(async () => true),
+    onDrop: jest.fn(async () => null),
     onLoad: jest.fn(async () => {}),
     showCloseButton: true,
     ...overrides,
@@ -60,10 +68,7 @@ describe('VoicemailDropPanel', () => {
 
   test('renders messages even while external loading is pending', () => {
     const props = createProps({
-      messages: [
-        { id: 'one', label: 'First' },
-        { id: 'two', label: 'Second' },
-      ],
+      items: [localItem('one', 'First'), localItem('two', 'Second')],
       onLoad: jest.fn(() => new Promise(() => {})),
     });
     render(<VoicemailDropPanel {...props} />);
@@ -74,22 +79,21 @@ describe('VoicemailDropPanel', () => {
   });
 
   test('drops a selected message successfully', async () => {
-    const props = createProps({ messages: [{ id: 'one', label: 'First' }] });
+    const props = createProps({ items: [localItem('one', 'First')] });
     render(<VoicemailDropPanel {...props} />);
     fireEvent.click(screen.getByTestId('voicemailDrop-one'));
-    await waitFor(() => expect(props.onDrop).toHaveBeenCalledWith('one'));
+    await waitFor(() =>
+      expect(props.onDrop).toHaveBeenCalledWith(localItem('one', 'First')),
+    );
     expect(screen.queryByText('dropFailed')).toBeNull();
     expect(screen.getByTestId('voicemailDrop-one')).not.toBeDisabled();
   });
 
   test.each([
-    ['returns false', jest.fn(async () => false)],
+    ['reports a failure', jest.fn(async () => 'dropFailed')],
     ['rejects', jest.fn(async () => { throw new Error('drop failed'); })],
   ])('shows a drop error when the action %s', async (_label, onDrop) => {
-    const props = createProps({
-      messages: [{ id: 'one', label: 'First' }],
-      onDrop,
-    });
+    const props = createProps({ items: [localItem('one', 'First')], onDrop });
     render(<VoicemailDropPanel {...props} />);
     fireEvent.click(screen.getByTestId('voicemailDrop-one'));
     expect(await screen.findByText('dropFailed')).toBeInTheDocument();
@@ -99,10 +103,7 @@ describe('VoicemailDropPanel', () => {
   test('disables every drop action while one message is pending', async () => {
     let resolveDrop;
     const props = createProps({
-      messages: [
-        { id: 'one', label: 'First' },
-        { id: 'two', label: 'Second' },
-      ],
+      items: [localItem('one', 'First'), localItem('two', 'Second')],
       onDrop: jest.fn(() => new Promise((resolve) => {
         resolveDrop = resolve;
       })),
@@ -111,7 +112,7 @@ describe('VoicemailDropPanel', () => {
     fireEvent.click(screen.getByTestId('voicemailDrop-one'));
     expect(screen.getByTestId('voicemailDrop-one')).toBeDisabled();
     expect(screen.getByTestId('voicemailDrop-two')).toBeDisabled();
-    resolveDrop(true);
+    resolveDrop(null);
     await waitFor(() => expect(screen.getByTestId('voicemailDrop-one')).not.toBeDisabled());
   });
 
@@ -119,7 +120,7 @@ describe('VoicemailDropPanel', () => {
     let rejectLoad;
     let resolveDrop;
     const props = createProps({
-      messages: [{ id: 'one', label: 'First' }],
+      items: [localItem('one', 'First')],
       onLoad: jest.fn(() => new Promise((_resolve, reject) => {
         rejectLoad = reject;
       })),
@@ -131,8 +132,64 @@ describe('VoicemailDropPanel', () => {
     fireEvent.click(screen.getByTestId('voicemailDrop-one'));
     unmount();
     rejectLoad(new Error('late load'));
-    resolveDrop(false);
+    resolveDrop('dropFailed');
     await Promise.resolve();
     await Promise.resolve();
+  });
+
+  test('tags each message Cloud or Local only when both sources are offered', () => {
+    const items = [agentItem('a1', 'Cloud one'), localItem('l1', 'Local one')];
+    const { rerender } = render(<VoicemailDropPanel {...createProps({ items })} />);
+    expect(screen.queryByTestId('voicemailDropSource-agent')).toBeNull();
+    expect(screen.queryByTestId('voicemailDropSource-local')).toBeNull();
+
+    rerender(<VoicemailDropPanel {...createProps({ items, showSourceTag: true })} />);
+    expect(screen.getByTestId('voicemailDropSource-agent')).toHaveTextContent('cloudSource');
+    expect(screen.getByTestId('voicemailDropSource-local')).toHaveTextContent('localSource');
+  });
+
+  test('gives cloud messages their own drop sign and passes the whole item', async () => {
+    const props = createProps({
+      items: [agentItem('one', 'Cloud'), localItem('one', 'Local')],
+    });
+    render(<VoicemailDropPanel {...props} />);
+    fireEvent.click(screen.getByTestId('voicemailDrop-agent-one'));
+    await waitFor(() =>
+      expect(props.onDrop).toHaveBeenCalledWith(agentItem('one', 'Cloud')),
+    );
+    expect(screen.getByTestId('voicemailDrop-one')).toBeInTheDocument();
+  });
+
+  test.each(['agentNotReady', 'agentMessageUnavailable'])(
+    'shows %s when a cloud drop does not transfer',
+    async (failure) => {
+      const props = createProps({
+        items: [agentItem('one', 'Cloud')],
+        onDrop: jest.fn(async () => failure),
+      });
+      render(<VoicemailDropPanel {...props} />);
+      fireEvent.click(screen.getByTestId('voicemailDrop-agent-one'));
+      expect(await screen.findByText(failure)).toBeInTheDocument();
+      expect(screen.getByTestId('voicemailDrop-agent-one')).not.toBeDisabled();
+    },
+  );
+
+  test('warns when cloud messages fail to load and still lists local ones', () => {
+    render(
+      <VoicemailDropPanel
+        {...createProps({
+          items: [localItem('one', 'Local')],
+          agentLoadFailed: true,
+        })}
+      />,
+    );
+    expect(screen.getByText('agentLoadFailed')).toBeInTheDocument();
+    expect(screen.getByText('Local')).toBeInTheDocument();
+  });
+
+  test('points to the admin when the rep cannot create messages', async () => {
+    render(<VoicemailDropPanel {...createProps({ canCreateMessages: false })} />);
+    expect(await screen.findByText('noCloudMessagesDescription')).toBeInTheDocument();
+    expect(screen.queryByText('noMessagesDescription')).toBeNull();
   });
 });

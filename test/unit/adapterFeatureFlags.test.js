@@ -60,6 +60,16 @@ describe('Adapter rc-adapter-update-features-flags', () => {
     });
   });
 
+  test('maps voicemailDropAgent to the VoicemailDropAgent flag', async () => {
+    const { adapter, appFeatures } = createAdapter();
+
+    await adapter._onUpdateFeatureConfig({ voicemailDropAgent: true });
+    expect(appFeatures.configState).toEqual({ VoicemailDropAgent: true });
+
+    await adapter._onUpdateFeatureConfig({ voicemailDropAgent: false });
+    expect(appFeatures.configState).toEqual({ VoicemailDropAgent: false });
+  });
+
   test('replaces the earlier update, as 3.x did', async () => {
     const { adapter, appFeatures } = createAdapter();
 
@@ -76,6 +86,7 @@ describe('Adapter rc-adapter-update-features-flags', () => {
     await adapter._onUpdateFeatureConfig({
       text: 'false',
       fax: 1,
+      voicemailDropAgent: 'true',
       smsTemplate: true,
       sharedMessages: true,
     });

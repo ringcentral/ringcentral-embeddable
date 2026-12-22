@@ -2,6 +2,8 @@
 // that carries the CX audio (the offhook session). CxVoicemailDrop follows the
 // drop: it hangs up the CX call once the message ends and puts the voice
 // channel back when the CX call ends, so the next CX call has working audio.
+// A cloud message from the Voicemail Drop Agent service is dropped instead by
+// a cold transfer of the CX call to the message's RingEX extension.
 
 jest.mock('../../src/ringcx/services/CxActiveCallControl', () => ({
   CxActiveCallControl: class CxActiveCallControl {},
@@ -33,6 +35,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const OFFHOOK_SESSION_ID = 'offhook-session';
 const CX_CALL_ID = 'uii-1$session-1';
 const MESSAGE_ID = 'message-1';
+const MAIN_NUMBER = '+16504360000';
 
 function createCall(overrides = {}) {
   return {
@@ -50,11 +53,14 @@ function createVoicemailDrop({
   offhookSessionId = OFFHOOK_SESSION_ID,
   dropStarts = true,
   disposed = false,
+  hasAgentTargets = false,
+  mainNumber = MAIN_NUMBER,
 } = {}) {
   let callEndedHandler;
   let dropStatusHandler;
   const cxClient = {
     encodeUii: jest.fn((session) => `${session.uii}$${session.sessionId}`),
+    coldTransferCall: jest.fn(async () => ({ status: 'OK' })),
   };
   const cxPresence = {
     callsMapping: call ? { [CX_CALL_ID]: call } : {},
@@ -77,7 +83,10 @@ function createVoicemailDrop({
   };
   const host = {
     hasVoicemailDropPermission: hasPermission,
+    hasVoicemailDropAgentTargets: hasAgentTargets,
+    ringExMainNumber: mainNumber,
     setVoicemailDropHandler: jest.fn(),
+    setVoicemailDropAgentTransferHandler: jest.fn(),
     openVoicemailDropForCxCall: jest.fn(async () => undefined),
     closeVoicemailDropForCxCall: jest.fn(async () => undefined),
   };
@@ -97,6 +106,7 @@ function createVoicemailDrop({
   return {
     voicemailDrop,
     call,
+    cxClient,
     cxPresence,
     cxActiveCallControl,
     webphone,
@@ -348,5 +358,114 @@ describe('CxVoicemailDrop.getDropStatus and getDrop', () => {
       status: voicemailDropStatus.waitingForGreetingEnd,
       startedAt: 1000,
     });
+  });
+});
+
+describe('CxVoicemailDrop cloud messages', () => {
+  const cloudOnly = {
+    hasPermission: false,
+    offhookSessionId: null,
+    hasAgentTargets: true,
+  };
+
+  test('offers a drop with cloud messages only, without a voice channel', () => {
+    const { voicemailDrop } = createVoicemailDrop(cloudOnly);
+
+    expect(voicemailDrop.canDropVoicemail(CX_CALL_ID)).toBe(true);
+  });
+
+  test.each([
+    ['the RingEX main number is unknown', { ...cloudOnly, mainNumber: null }],
+    ['the service lists no messages', { ...cloudOnly, hasAgentTargets: false }],
+    ['the call is inbound', { ...cloudOnly, call: createCall({ callType: 'INBOUND' }) }],
+    ['the call has ended', { ...cloudOnly, call: createCall({ endedCall: true }) }],
+  ])('offers no cloud drop when %s', (_name, options) => {
+    const { voicemailDrop } = createVoicemailDrop(options);
+
+    expect(voicemailDrop.canDropVoicemail(CX_CALL_ID)).toBe(false);
+  });
+
+  test.each([
+    ['both sources', { hasAgentTargets: true }, { includeLocal: true, includeAgent: true }],
+    ['local messages only', {}, { includeLocal: true, includeAgent: false }],
+    ['cloud messages only', cloudOnly, { includeLocal: false, includeAgent: true }],
+    [
+      'cloud messages only, when local ones have no voice channel',
+      { offhookSessionId: null, hasAgentTargets: true },
+      { includeLocal: false, includeAgent: true },
+    ],
+  ])('opens the picker with %s', async (_name, options, sources) => {
+    const { voicemailDrop, host } = createVoicemailDrop(options);
+
+    await voicemailDrop.openPicker(CX_CALL_ID);
+
+    expect(host.openVoicemailDropForCxCall).toHaveBeenCalledWith(CX_CALL_ID, sources);
+  });
+
+  test('registers its transfer with the host', async () => {
+    const { voicemailDrop, host } = createVoicemailDrop(cloudOnly);
+    const transfer = jest.spyOn(voicemailDrop, 'transferToAgent');
+    const [handler] = host.setVoicemailDropAgentTransferHandler.mock.calls[0];
+
+    await handler(CX_CALL_ID, '8001');
+
+    expect(transfer).toHaveBeenCalledWith(CX_CALL_ID, '8001');
+  });
+
+  test('cold-transfers the call to the RingEX extension', async () => {
+    const { voicemailDrop, cxClient, webphone } = createVoicemailDrop(cloudOnly);
+
+    await expect(voicemailDrop.transferToAgent(CX_CALL_ID, '8001')).resolves.toBe(true);
+
+    expect(cxClient.coldTransferCall).toHaveBeenCalledWith({
+      dialDest: '+16504360000*8001@RC_EXT',
+    });
+    // Nothing plays from the agent's line.
+    expect(webphone.dropVoicemailMessage).not.toHaveBeenCalled();
+    expect(voicemailDrop.drops).toEqual({});
+  });
+
+  test('reports a transfer RingCX refuses', async () => {
+    const { voicemailDrop, cxClient } = createVoicemailDrop(cloudOnly);
+    cxClient.coldTransferCall.mockRejectedValue({ status: 'FAILURE' });
+
+    await expect(voicemailDrop.transferToAgent(CX_CALL_ID, '8001')).resolves.toBe(false);
+
+    expect(voicemailDrop.logger.warn).toHaveBeenCalledWith(
+      'CX voicemail drop agent transfer failed',
+      { status: 'FAILURE' },
+    );
+  });
+
+  test.each([
+    ['the RingEX main number is unknown', { ...cloudOnly, mainNumber: null }],
+    ['the call has ended', { ...cloudOnly, call: createCall({ endedCall: true }) }],
+    ['the call is unknown', { ...cloudOnly, call: null }],
+  ])('does not transfer when %s', async (_name, options) => {
+    const { voicemailDrop, cxClient } = createVoicemailDrop(options);
+
+    await expect(voicemailDrop.transferToAgent(CX_CALL_ID, '8001')).resolves.toBe(false);
+
+    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+  });
+
+  test('does not transfer while a local drop runs on the call', async () => {
+    const { voicemailDrop, cxClient } = createVoicemailDrop({ hasAgentTargets: true });
+    await voicemailDrop.startDrop(CX_CALL_ID, MESSAGE_ID);
+
+    await expect(voicemailDrop.transferToAgent(CX_CALL_ID, '8001')).resolves.toBe(false);
+
+    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+  });
+
+  test('does not play a local message when only cloud messages are allowed', async () => {
+    const { voicemailDrop, webphone } = createVoicemailDrop({
+      hasPermission: false,
+      hasAgentTargets: true,
+    });
+
+    await expect(voicemailDrop.startDrop(CX_CALL_ID, MESSAGE_ID)).resolves.toBe(false);
+
+    expect(webphone.dropVoicemailMessage).not.toHaveBeenCalled();
   });
 });

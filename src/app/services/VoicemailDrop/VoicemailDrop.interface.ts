@@ -1,3 +1,20 @@
+/**
+ * Where a message comes from, which decides how it is dropped: `local` plays
+ * it into the call from the browser, `agent` blind-transfers the call to the
+ * Voicemail Drop Agent service.
+ */
+export type VoicemailDropSource = 'local' | 'agent';
+
+/** One entry of the drop picker, from either source. */
+export interface VoicemailDropItem {
+  /** `${source}:${id}`: unique across sources. */
+  readonly key: string;
+  readonly source: VoicemailDropSource;
+  /** The local message ID, or the agent service's message ID. */
+  readonly id: string;
+  readonly label: string;
+}
+
 export type VoicemailMessage = {
   id: string;
   label: string;
