@@ -13,6 +13,12 @@ import messageDirection from '@ringcentral-integration/commons/enums/messageDire
 import { sleep } from '@ringcentral-integration/utils';
 import { syncTypes } from '@ringcentral-integration/commons/enums/syncTypes';
 import { subscriptionFilters } from '@ringcentral-integration/commons/enums/subscriptionFilters';
+import { messageIsDeleted } from '@ringcentral-integration/commons/lib/messageHelper';
+
+import {
+  SHARED_VOICEMAIL_EVENT_FILTER,
+  isSharedVoicemailEvent,
+} from '../../lib/sharedVoicemail';
 
 import type {
   MessageSyncList,
@@ -23,6 +29,9 @@ import type {
 
 // reference: https://developers.ringcentral.com/api-reference/Message-Store/syncMessages
 const INVALID_TOKEN_ERROR_CODES = ['CMN-101', 'MSG-333', 'MSG-411'];
+
+// Batch shared voicemail notifications before re-syncing (same as the RingCentral app)
+const SHARED_VOICEMAIL_SYNC_DELAY = 1000;
 
 type GetSyncParamsOptions = Pick<
   SyncFunctionOptions,
@@ -36,6 +45,7 @@ interface SyncParams {
   recordCount?: GetSyncParamsOptions['recordCount'];
   dateFrom?: string;
   dateTo?: string;
+  // Any: personal + shared messages (call queue SMS and shared voicemail box)
   owner?: 'Any' | 'Personal' | 'Shared';
 }
 
@@ -77,8 +87,18 @@ const getSyncParams = ({
   deps: [],
 })
 export class MessageStore extends MessageStoreBase {
+  private _sharedVoicemailSyncTimeout: ReturnType<typeof setTimeout> | null = null;
+
   get hasSharedAccess() {
     return this._deps.appFeatures.hasSharedMessageStorePermission;
+  }
+
+  get hasSharedSmsAccess() {
+    return !!this._deps.appFeatures.hasCallQueueSmsRecipientPermission;
+  }
+
+  get hasSharedVoicemailPermission() {
+    return !!this._deps.appFeatures.hasSharedVoicemailPermission;
   }
 
   get syncOwner() {
@@ -88,11 +108,18 @@ export class MessageStore extends MessageStoreBase {
   override onInit() {
     if (this._hasPermission) {
       const filters = [subscriptionFilters.messageStore];
-      if (this._deps.appFeatures.hasCallQueueSmsRecipientPermission) {
+      if (this.hasSharedSmsAccess) {
         filters.push('/restapi/v1.0/account/~/extension/~/shared-sms');
+      }
+      if (this.hasSharedVoicemailPermission) {
+        filters.push(SHARED_VOICEMAIL_EVENT_FILTER);
       }
       this._deps.subscription.subscribe(filters);
     }
+  }
+
+  onReset() {
+    this._clearSharedVoicemailSyncTimeout();
   }
 
   override onInitOnce() {
@@ -110,33 +137,125 @@ export class MessageStore extends MessageStoreBase {
     watch(
       this,
       () => this._deps.subscription.message,
-      (newValue) => {
-        if (
-          !this.ready ||
-          (this._deps.tabManager && !this._deps.tabManager.active)
-        ) {
-          return;
-        }
-        const accountExtensionEndPoint = /\/message-store$/;
-        if (
-          newValue &&
-          accountExtensionEndPoint.test(newValue.event) &&
-          newValue.body?.changes
-        ) {
-          this.fetchData({ passive: true });
-        } else if (
-          newValue &&
-          newValue.event.indexOf('/shared-sms') !== -1 &&
-          newValue.body
-        ) {
-          this.pushMessages([{
-            ...newValue.body,
-            id: Number.parseInt(newValue.body.id, 10), // Fix different id type in shared sms notification
-          }]);
-          this.fetchData({ passive: true });
-        }
-      },
+      (newValue) => this._onSubscriptionMessage(newValue),
     );
+  }
+
+  _onSubscriptionMessage(newValue) {
+    if (
+      !this.ready ||
+      (this._deps.tabManager && !this._deps.tabManager.active)
+    ) {
+      return;
+    }
+    const accountExtensionEndPoint = /\/message-store$/;
+    if (
+      newValue &&
+      accountExtensionEndPoint.test(newValue.event) &&
+      newValue.body?.changes
+    ) {
+      this.fetchData({ passive: true });
+    } else if (
+      newValue &&
+      newValue.event.indexOf('/shared-sms') !== -1 &&
+      newValue.body
+    ) {
+      this.pushMessages([{
+        ...newValue.body,
+        id: Number.parseInt(newValue.body.id, 10), // Fix different id type in shared sms notification
+      }]);
+      this.fetchData({ passive: true });
+    } else if (
+      newValue &&
+      isSharedVoicemailEvent(newValue.event) &&
+      newValue.body
+    ) {
+      this._handleSharedVoicemailNotification(newValue.body);
+    }
+  }
+
+  /**
+   * Shared voicemail box names by owner extension id, from stored messages.
+   * Push notifications have no `owner.name`, REST records have it.
+   */
+  @computed((that: MessageStore) => [that.sharedVoicemailConversations])
+  get sharedVoicemailOwnerNames(): Record<string, string> {
+    return this.sharedVoicemailConversations.reduce((acc, conversation) => {
+      const { extensionId, name } = conversation.owner || {};
+      if (extensionId && name) {
+        acc[String(extensionId)] = name;
+      }
+      return acc;
+    }, {} as Record<string, string>);
+  }
+
+  _findStoredMessage(messageId: number) {
+    const conversationStore = this.conversationStore || {};
+    const conversationIds = Object.keys(conversationStore);
+    for (let i = 0; i < conversationIds.length; i += 1) {
+      const message = (conversationStore[conversationIds[i]] || []).find(
+        (item) => item.id === messageId,
+      );
+      if (message) {
+        return message;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Handle `/shared-voicemail` notification: apply the change locally at once,
+   * then re-sync (batched) because push delivery is not reliable.
+   * Voicemail has no conversation id, so the message id is the conversation key
+   * for both pushed and synced records.
+   */
+  _handleSharedVoicemailNotification(body: any) {
+    const id = Number.parseInt(String(body.id), 10);
+    if (Number.isNaN(id)) {
+      return;
+    }
+    const { eventType, ...record } = body;
+    const stored = this._findStoredMessage(id);
+    if (stored) {
+      // Deleted/updated notifications can miss fields, merge with stored record
+      this.pushMessages([{
+        ...stored,
+        ...record,
+        id,
+        owner: { ...stored.owner, ...record.owner },
+      }]);
+    } else if (record.creationTime && !messageIsDeleted(record)) {
+      const ownerId = record.owner?.extensionId;
+      const ownerName = record.owner?.name ||
+        (ownerId && this.sharedVoicemailOwnerNames[String(ownerId)]);
+      // Push bodies have no owner name. A synced record with the same
+      // lastModifiedTime does not replace a stored one, so only push when the
+      // box name is known; otherwise let the re-sync add it (the passive sync
+      // also dispatches the new message handlers).
+      if (!ownerId || ownerName) {
+        this.pushMessages([{
+          ...record,
+          id,
+          ...(ownerId ? { owner: { ...record.owner, name: ownerName } } : {}),
+        }]);
+      }
+    }
+    this._scheduleSharedVoicemailSync();
+  }
+
+  _scheduleSharedVoicemailSync() {
+    this._clearSharedVoicemailSyncTimeout();
+    this._sharedVoicemailSyncTimeout = setTimeout(() => {
+      this._sharedVoicemailSyncTimeout = null;
+      this.fetchData({ passive: true });
+    }, SHARED_VOICEMAIL_SYNC_DELAY);
+  }
+
+  _clearSharedVoicemailSyncTimeout() {
+    if (this._sharedVoicemailSyncTimeout) {
+      clearTimeout(this._sharedVoicemailSyncTimeout);
+      this._sharedVoicemailSyncTimeout = null;
+    }
   }
 
   async _syncFunction({
@@ -187,6 +306,15 @@ export class MessageStore extends MessageStoreBase {
     };
   }
 
+  /**
+   * The sync token keeps the owner filter of its full sync, so run a full
+   * sync when shared message access (call queue SMS or shared voicemail) changes:
+   * get shared messages firstly, or drop them after permission removed.
+   */
+  _shouldForceFullSync() {
+    return !!this.hasSharedAccess !== (this.syncOwner === 'Any');
+  }
+
   // TODO: fix sync token error issue
   override async _syncData({ dateTo = null as Date, passive = false } = {}) {
     const conversationsLoadLength = this._conversationsLoadLength;
@@ -196,8 +324,8 @@ export class MessageStore extends MessageStoreBase {
       const dateFrom = new Date();
       dateFrom.setDate(dateFrom.getDate() - this._daySpan);
       let syncToken = dateTo ? null : this.syncInfo?.syncToken;
-      if (this.syncOwner !== 'Any' && this.hasSharedAccess) {
-        syncToken = null; // Force refresh when user get shared sms firstly
+      if (this._shouldForceFullSync()) {
+        syncToken = null;
       }
       const recordCount = conversationsLoadLength * conversationLoadLength;
       let data;
@@ -338,6 +466,21 @@ export class MessageStore extends MessageStoreBase {
       }
       return a;
     }, 0);
+  }
+
+  @computed((that: MessageStore) => [that.voicemailMessages])
+  get sharedVoicemailConversations() {
+    return this.voicemailMessages.filter((conversation) => !!conversation.owner);
+  }
+
+  /**
+   * Show the Shared voicemail filter when the user has shared voicemails.
+   */
+  get hasSharedVoicemailAccess() {
+    return (
+      this.hasSharedVoicemailPermission &&
+      this.sharedVoicemailConversations.length > 0
+    );
   }
 
   @state

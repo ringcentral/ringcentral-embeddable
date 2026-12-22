@@ -6,4 +6,5 @@ export default {
   UnLogged: 'लॉग नहीं किया गया',
   Logged: 'लॉग किया गया',
   Unread: 'अपठित',
+  Shared: 'साझा',
 };

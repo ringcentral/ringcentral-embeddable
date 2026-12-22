@@ -45,7 +45,7 @@ export class ConversationsUI extends BaseConversationsUI {
       value: 'Personal',
       unreadCounts: this._deps.messageStore.personalTextUnreadCounts,
     }];
-    if (this._deps.appFeatures.hasSharedSmsAccess) {
+    if (this._deps.conversations.hasSharedSmsAccess) {
       tabs.push({
         label: i18n.getString('callQueueLabel', currentLocale),
         value: 'Shared',
@@ -64,10 +64,27 @@ export class ConversationsUI extends BaseConversationsUI {
 
   @computed((that: ConversationsUI) => [
     that._deps.conversations.ownerFilter,
+    that._deps.conversations.typeFilter,
+    that._deps.conversations.hasSharedVoicemailAccess,
     that._deps.conversationLogger.loggerSourceReady
   ])
   get searchFilterList() {
-    if (this._deps.conversations.ownerFilter === 'Threads') {
+    const list = this.baseSearchFilterList;
+    if (
+      this._deps.conversations.typeFilter === messageTypes.voiceMail &&
+      this._deps.conversations.hasSharedVoicemailAccess
+    ) {
+      // Shared voicemail box messages show in All; filter them with Shared
+      return [...list, 'Shared'];
+    }
+    return list;
+  }
+
+  get baseSearchFilterList() {
+    if (
+      this._deps.conversations.ownerFilter === 'Threads' &&
+      this._deps.conversations.typeFilter === messageTypes.text
+    ) {
       if (this._deps.conversationLogger.loggerSourceReady) {
         return ['All', 'UnLogged', 'Assigned to me', 'Unassigned', 'Assigned to others', 'Unread', 'Resolved'];
       }
