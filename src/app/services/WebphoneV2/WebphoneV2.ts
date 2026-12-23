@@ -2387,14 +2387,10 @@ export class WebphoneV2 extends RcModule {
       activeCall.direction === 'Inbound' ? activeCall.to : activeCall.from;
     const remoteParty =
       activeCall.direction === 'Inbound' ? activeCall.from : activeCall.to;
-    const displayedFromNumber = requireNonEmptyValue(
-      localParty?.phoneNumber,
-      'activeCall local phoneNumber',
-    );
-    const displayedToNumber = requireNonEmptyValue(
-      remoteParty?.phoneNumber,
-      'activeCall remote phoneNumber',
-    );
+    // DIVERGENCE from micro/next: the numbers are optional too. Without them
+    // the session shows the numbers it is dialed with.
+    const displayedFromNumber = localParty?.phoneNumber || undefined;
+    const displayedToNumber = remoteParty?.phoneNumber || undefined;
     const headers: Record<string, string> =
       fromTag && toTag
         ? {
@@ -2409,9 +2405,9 @@ export class WebphoneV2 extends RcModule {
         fromNumber,
         headers,
         {
-          displayedFromName: localParty.name,
+          displayedFromName: localParty?.name,
           displayedFromNumber,
-          displayedToName: remoteParty.name,
+          displayedToName: remoteParty?.name,
           displayedToNumber,
         },
       );

@@ -244,6 +244,36 @@ describe('monitored-extension pickup', () => {
   });
 });
 
+describe('queued call pickup without caller details', () => {
+  it('dials the queue with a Replaces header', async () => {
+    const { webphone } = create();
+    const createOutbound = jest
+      .spyOn(webphone, '_createOutboundSession')
+      .mockResolvedValue({ normalized: { id: 'new-session' } });
+
+    const session = await webphone.pickGroupCall(
+      'queue-id',
+      {
+        telephonySessionId: 'telephony-2',
+        direction: 'Inbound',
+        sipData: { fromTag: 'party-2', toTag: 'blf' },
+      },
+      '+16505550100',
+      'qpk',
+    );
+
+    expect(session).toEqual({ id: 'new-session' });
+    const [target, fromNumber, headers] = createOutbound.mock.calls[0];
+    expect(target).toBe('qpkqueue-id');
+    expect(fromNumber).toBe('+16505550100');
+    expect(headers).toEqual(
+      expect.objectContaining({
+        Replaces: 'telephony-2;to-tag=party-2;from-tag=blf;early-only',
+      }),
+    );
+  });
+});
+
 describe('updateRecordStatus', () => {
   it('writes the status onto the session record', async () => {
     const { webphone } = create();

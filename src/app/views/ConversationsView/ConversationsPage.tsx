@@ -2,6 +2,7 @@ import { messageTypes } from '@ringcentral-integration/commons/enums/messageType
 import { useLocale } from '@ringcentral-integration/micro-core/src/app/hooks';
 import type { ConversationsPanelSpringProps } from '@ringcentral-integration/micro-message/src/app/views/ConversationsViewSpring/Conversations.view.interface';
 import { ConversationsPage as BaseConversationsPage } from '@ringcentral-integration/micro-message/src/app/views/ConversationsViewSpring/ConversationsPage';
+import { ConversationsList } from '@ringcentral-integration/micro-message/src/app/views/ConversationsViewSpring/ConversationsPage/ConversationsList';
 import { Filter } from '@ringcentral-integration/micro-message/src/app/views/ConversationsViewSpring/ConversationsPage/Filter';
 import i18n from '@ringcentral-integration/micro-message/src/app/views/ConversationsViewSpring/ConversationsPage/i18n';
 import { useVirtuosoScrollPosition } from '@ringcentral-integration/react-hooks';
@@ -11,9 +12,15 @@ import {
 } from '@ringcentral/spring-ui';
 import React, { forwardRef, useEffect, useState } from 'react';
 
+import type { ConversationFilter } from '../../services/Conversations';
+
 import { ConversationsListItem } from './ConversationsListItem';
+import { SharedVoicemailFilter } from './SharedVoicemailFilter';
 
 type ConversationsPageProps = ConversationsPanelSpringProps & {
+  conversationFilter?: ConversationFilter;
+  hasSharedFilter?: boolean;
+  onFilterChange?: (filter: ConversationFilter) => void;
   onRefreshContact?: (phoneNumber: string) => Promise<void> | void;
 };
 
@@ -35,11 +42,14 @@ export const ConversationsPage = forwardRef<
 >((props, ref) => {
   const {
     conversations,
+    conversationFilter = props.readStatusFilter,
     createNewEntityTooltip,
     disableLinks,
+    hasSharedFilter,
     lastPosition,
     loadingNextPage,
     onEndReached,
+    onFilterChange,
     onSearchInputChange,
     onRefreshContact,
     readStatusFilter,
@@ -55,7 +65,7 @@ export const ConversationsPage = forwardRef<
   const { t } = useLocale(i18n);
   const { scrollerRef, virtuosoActionsRef } = useVirtuosoScrollPosition(
     (snapshot) =>
-      setLastPosition(`${typeFilter}-${readStatusFilter}`, snapshot),
+      setLastPosition(`${typeFilter}-${conversationFilter}`, snapshot),
   );
   const isEmpty = conversations.length === 0;
   const [atBottom, setAtBottom] = useState(false);
@@ -75,31 +85,59 @@ export const ConversationsPage = forwardRef<
     loadingNextPage,
     conversations.length,
     typeFilter,
-    readStatusFilter,
+    conversationFilter,
   ]);
 
-  if (isEmpty) {
+  // The upstream empty page has no `Shared` filter to switch back from.
+  if (isEmpty && !hasSharedFilter) {
     return <BaseConversationsPage ref={ref} {...props} />;
+  }
+
+  const sharedVoicemailFilter = hasSharedFilter ? (
+    <SharedVoicemailFilter
+      filter={conversationFilter}
+      onFilterChange={(filter) => onFilterChange?.(filter)}
+      onSearchInputChange={onSearchInputChange}
+      searchInput={searchInput}
+    />
+  ) : null;
+
+  if (isEmpty) {
+    return (
+      <div
+        className="flex h-full flex-col"
+        data-sign="ConversationsPage"
+        ref={ref}
+      >
+        {sharedVoicemailFilter}
+        <ConversationsList
+          {...props}
+          notFoundMessage={searchInput ? t('noSearchResults') : undefined}
+        />
+      </div>
+    );
   }
 
   return (
     <div className="flex h-full flex-col" data-sign="ConversationsPage">
       <div className="flex h-full flex-auto flex-col overflow-hidden" ref={ref}>
-        <Filter
-          inputPlaceholder={
-            typeFilter === messageTypes.fax
-              ? t('searchFax')
-              : typeFilter === messageTypes.text
-              ? t('searchText')
-              : t('searchAll')
-          }
-          onSearchInputChange={onSearchInputChange}
-          readStatusFilter={readStatusFilter}
-          searchInput={searchInput}
-          updateReadStatusFilter={(status) =>
-            updateReadStatusFilterMap(status, typeFilter)
-          }
-        />
+        {sharedVoicemailFilter ?? (
+          <Filter
+            inputPlaceholder={
+              typeFilter === messageTypes.fax
+                ? t('searchFax')
+                : typeFilter === messageTypes.text
+                ? t('searchText')
+                : t('searchAll')
+            }
+            onSearchInputChange={onSearchInputChange}
+            readStatusFilter={readStatusFilter}
+            searchInput={searchInput}
+            updateReadStatusFilter={(status) =>
+              updateReadStatusFilterMap(status, typeFilter)
+            }
+          />
+        )}
         <VirtualizedList
           className="flex-auto overflow-auto"
           components={{
@@ -108,7 +146,7 @@ export const ConversationsPage = forwardRef<
           atBottomStateChange={setAtBottom}
           data={conversations}
           data-sign="conversationList"
-          key={`${typeFilter}-${readStatusFilter}`}
+          key={`${typeFilter}-${conversationFilter}`}
           restoreStateFrom={lastPosition || undefined}
           scrollerRef={scrollerRef}
           virtuosoActions={virtuosoActionsRef}

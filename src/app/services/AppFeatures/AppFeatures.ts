@@ -177,6 +177,15 @@ export class AppFeatures extends AppFeaturesBase<EmbeddableFeatureConfiguration>
     );
   }
 
+  /** Voicemails of the boxes the user is a co-recipient of. */
+  get hasSharedVoicemailPermission(): boolean {
+    return Boolean(
+      this.config.SharedMessages &&
+        this._extensionFeatures.features?.Voicemail?.available &&
+        this._extensionFeatures.features?.SharedVoicemail?.available,
+    );
+  }
+
   get hasSharedMessageStorePermission() {
     return this.hasCallQueueSmsRecipientPermission;
   }

@@ -22,6 +22,8 @@ jest.mock(
       constructor(...dependencies) {
         this._conversations = dependencies[2];
         this._appFeatures = dependencies[4];
+        this._modalView = { create: (options) => options, open: jest.fn() };
+        this.lastPosition = {};
       }
 
       getUIProps() {
@@ -33,7 +35,11 @@ jest.mock(
 
 function createView(appFeatures) {
   const dependencies = Array(25).fill(undefined);
-  dependencies[2] = { olderConversationsLoading: {} };
+  dependencies[2] = {
+    getConversationFilter: () => 'All',
+    getFilteredConversations: () => [],
+    olderConversationsLoading: {},
+  };
   dependencies[4] = appFeatures;
   dependencies[18] = { loggingMap: {}, ready: true };
   dependencies[19] = { messageLoggerRegistered: false };

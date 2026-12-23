@@ -212,3 +212,48 @@ describe('connect after a rejected REGISTER', () => {
     expect(webphone.errorCode).toBeNull();
   });
 });
+
+describe('SIP request replies', () => {
+  test('takes the ACK of a 200 OK as its reply, and not a later request', async () => {
+    // An answered INVITE is confirmed by an ACK, so a queue pickup, where the
+    // server sends the INVITE, must match on the CSeq number and not its method.
+    const handlers = new Set();
+    const originalSend = jest.fn(async () => undefined);
+    const webPhone = {
+      sipClient: {
+        send: originalSend,
+        on: (_event, handler) => handlers.add(handler),
+        off: (_event, handler) => handlers.delete(handler),
+      },
+    };
+    create()._installSipRequestCorrelation(webPhone);
+    const receive = (subject, cseq) => {
+      const message = {
+        subject,
+        headers: { 'Call-ID': 'call-1', CSeq: cseq },
+      };
+      handlers.forEach((handler) => handler(message));
+      return message;
+    };
+    const onReply = jest.fn();
+
+    const reply = webPhone.sipClient
+      .send(
+        {
+          subject: 'SIP/2.0 200 OK',
+          headers: { 'Call-ID': 'call-1', CSeq: '102 INVITE' },
+        },
+        true,
+      )
+      .then(onReply);
+    receive('INFO sip:me SIP/2.0', '103 INFO');
+    await Promise.resolve();
+    expect(onReply).not.toHaveBeenCalled();
+
+    const ack = receive('ACK sip:me SIP/2.0', '102 ACK');
+    await reply;
+
+    expect(onReply).toHaveBeenCalledWith(ack);
+    expect(handlers.size).toBe(0);
+  });
+});

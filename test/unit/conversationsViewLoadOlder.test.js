@@ -22,6 +22,8 @@ jest.mock(
       constructor(...dependencies) {
         this._conversations = dependencies[2];
         this._appFeatures = dependencies[4];
+        this._modalView = { create: (options) => options, open: jest.fn() };
+        this.lastPosition = {};
         this.useConversationItemInfo = jest.fn();
         this.useActionsHandler = jest.fn();
       }
@@ -68,6 +70,8 @@ describe('ConversationsView older conversation paging', () => {
   test('reports loading for the tab being paged only', () => {
     const conversations = {
       fetchOlderConversations: jest.fn(),
+      getConversationFilter: () => 'All',
+      getFilteredConversations: () => [],
       olderConversationsLoading: { Fax: true },
     };
     const view = createView(conversations);

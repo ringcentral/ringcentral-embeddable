@@ -125,8 +125,12 @@ export interface WebphoneParkToLocationParams {
 export interface WebphoneMonitoredPickupCall {
   readonly telephonySessionId: string;
   readonly direction: WebphoneCallDirection;
-  readonly from: { readonly phoneNumber: string; readonly name?: string };
-  readonly to: { readonly phoneNumber: string; readonly name?: string };
+  /**
+   * DIVERGENCE from micro/next: the numbers are optional here. They are only
+   * displayed, and a queued call picked by party id may not have them.
+   */
+  readonly from: { readonly phoneNumber?: string; readonly name?: string };
+  readonly to: { readonly phoneNumber?: string; readonly name?: string };
   /**
    * DIVERGENCE from micro/next: optional here. Presence data for a monitored
    * extension does not always include it, and the call is still pickable

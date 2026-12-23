@@ -17,6 +17,10 @@ jest.mock(
   }),
 );
 
+jest.mock('../../src/app/views/VoicemailView/VoicemailTranscript', () => ({
+  VoicemailTranscript: () => null,
+}));
+
 jest.mock('../../src/app/components/SmsToolbarButtons', () => ({
   SmsToolbarButtons: () => <span data-sign="smsToolbarButtons" />,
 }));
@@ -176,6 +180,29 @@ describe('third-party message actions', () => {
       'data-display-count',
       '5',
     );
+  });
+
+  test.each([
+    [{ extensionId: '9', name: 'Support queue' }, 'Support queue'],
+    [undefined, 'me'],
+  ])('names the box a voicemail with owner %p was left in', (owner, name) => {
+    render(
+      <VoicemailPage
+        currentVoicemail={{ type: 'VoiceMail', owner }}
+        goBack={jest.fn()}
+        onDownload={jest.fn()}
+        onStartLoad={jest.fn()}
+        updateAudioStatus={jest.fn()}
+        useActionsHandler={useActionsHandler}
+        useConversationItemInfo={useConversationItemInfo}
+      />,
+    );
+
+    expect(screen.getByTestId('toNumber')).toHaveTextContent(`(${name})`);
+    // The side widget clips its content, so the page must scroll by itself.
+    const scrollArea = screen.getByTestId('voicemailDetailScrollableContent');
+    expect(scrollArea).toHaveClass('min-h-0', 'overflow-y-auto');
+    expect(scrollArea).toContainElement(screen.getByTestId('toNumber'));
   });
 });
 

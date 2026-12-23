@@ -181,17 +181,24 @@ document.querySelector("#rc-widget-adapter-frame").contentWindow.postMessage({
 
 Pick up a parked call or group call from a monitored extension (park location, group call pickup, or call queue).
 
-!!! info "This requires the HUD (Heads Up Display) feature to be enabled and the target extension to be in the monitored extensions list."
+!!! info "This requires the HUD (Heads Up Display) feature to be enabled and the target extension to be in the monitored extensions list, except for queued calls picked with `partyId`."
 
 ```js
 document.querySelector("#rc-widget-adapter-frame").contentWindow.postMessage({
   type: 'rc-adapter-pick-call',
   extensionId: 'extension_id',                // required: extension ID of the park location / group / queue to pick from
   telephonySessionId: 'telephony_session_id', // required: telephony session ID of the call to pick up
+  partyId: 'party_id',                        // optional: party ID of the queue in the call, to pick a queued call that presence does not list
+  from: {                                     // optional: caller to show for a call picked by partyId
+    phoneNumber: '+16505550100',
+    name: 'Alice',
+  },
 }, '*');
 ```
 
 The `extensionId` is the ID of the park location, group call pickup, or call queue extension. The `telephonySessionId` can be obtained from the [Presence Line Events](https://developers.ringcentral.com/api-reference/Detailed-Presence-Event) notifications.
+
+Presence lists only one of the calls waiting in a call queue. To pick another waiting call, also pass `partyId`, the party ID of the queue in the call's telephony session. The queue doesn't need to be in the monitored extensions list then. Pass `from` as well, because the widget doesn't know the caller of a call that presence doesn't list. For calls that presence lists, `partyId` and `from` are ignored. Park locations and group call pickup always need presence.
 
 Errors are reported back via the `rc-control-call-error` message:
 

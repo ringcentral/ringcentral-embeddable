@@ -49,6 +49,8 @@ In this message event, you can get call information in `data.body.conversation`.
 
 For Voicemail and Fax, you can get `attachment` data in message. The `attachment.link` is a link used to get voicemail file from RingCentral server with Browser. The `attachment.uri` is a URI which can be used to get attachment file  with RingCentral access token. If you pass `attachmentWithToken` when register service, you can get `attachment.uri` with `access_token`. The `access_token` will be expired in minutes, so need to download immediately when get it. 
 
+For a voicemail with a finished transcription, the message also has a `transcript` field with the transcript text.
+
 ## Auto log messages settings
 
 <!-- md:version 1.10.0 -->

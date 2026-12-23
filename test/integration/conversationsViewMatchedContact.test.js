@@ -27,6 +27,7 @@ jest.mock(
     return {
       ConversationsViewSpring: class ConversationsViewSpringBase {
         constructor() {
+          this._modalView = { create: (options) => options, open: jest.fn() };
           // The base declares this as an instance field, not a prototype
           // method, which is why the subclass wraps it in its constructor.
           this.useConversationItemInfo = (conversation, options) => ({

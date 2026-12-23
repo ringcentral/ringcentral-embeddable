@@ -96,6 +96,7 @@ nav:
     - 'Setting your environment': config/environment.md
     - 'SMS templates': config/sms-template.md
     - 'SMS settings': config/sms-settings.md
+    - 'Shared messages': config/shared-messages.md
     - 'Quick access badge': config/badge.md
     - 'Audio': config/audio.md
     - 'Voicemail drop (new)': config/voicemail-drop.md
