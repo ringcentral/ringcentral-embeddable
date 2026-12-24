@@ -1,5 +1,6 @@
 export default {
   voicemailDrop: 'Voicemail drop',
+  takeOver: 'Take over',
   close: 'Close voicemail drop',
   back: 'Back',
   pickerInfo:
@@ -62,5 +63,5 @@ export default {
   refreshCloudMessages: 'Refresh cloud messages',
   retry: 'Retry',
   silenceDurationScope:
-    'Applies to local messages, and to cloud messages on RingCX calls. Your admin sets it for cloud messages on RingEX calls.',
+    'Applies when this app listens for the greeting: local messages, RingCX calls, and cloud messages without cloud detection. Your admin sets it for the others.',
 } as const;

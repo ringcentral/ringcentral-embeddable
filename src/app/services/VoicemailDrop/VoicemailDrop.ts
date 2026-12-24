@@ -412,18 +412,21 @@ export class VoicemailDrop extends RcModule {
   /**
    * Waits for the greeting to end and plays nothing: the caller transfers the
    * call on `greetingEnded`. The call always stays up. The microphone stays
-   * silent after `greetingEnded` and comes back on every other outcome.
+   * silent after `greetingEnded` and comes back on every other outcome, unless
+   * `keepSilent` leaves that to the caller: the agent may be on another call.
    */
   async detectGreetingEnd({
     webphoneSession,
     audioContext,
     updateStatus,
     signal,
+    keepSilent = false,
   }: {
     webphoneSession: VoicemailDropMediaHandle;
     audioContext: AudioContext;
     updateStatus: (status: string) => void;
     signal?: AbortSignal;
+    keepSilent?: boolean;
   }): Promise<void> {
     const ended = await this._waitVoicemailGreetingEnd({
       webphoneSession,
@@ -445,7 +448,7 @@ export class VoicemailDrop extends RcModule {
       updateStatus(voicemailDropStatus.greetingEnded);
       return;
     }
-    webphoneSession.restoreSessionAudio?.();
+    if (!keepSilent) webphoneSession.restoreSessionAudio?.();
     if (signal?.aborted) {
       updateStatus(voicemailDropStatus.cancelled);
       return;

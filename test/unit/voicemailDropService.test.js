@@ -856,6 +856,16 @@ describe('greeting-end detection for RingCX cloud drops', () => {
     expect(args.updateStatus.mock.calls).toEqual([[cancelled]]);
   });
 
+  test('leaves the microphone off when the agent may be on another call', async () => {
+    jest.useFakeTimers();
+    const { args, service } = arm();
+    const pending = service.detectGreetingEnd({ ...args, keepSilent: true });
+    jest.advanceTimersByTime(45000);
+    await pending;
+    expect(args.webphoneSession.restoreSessionAudio).not.toHaveBeenCalled();
+    expect(args.updateStatus.mock.calls).toEqual([[greetingDetectionFailed]]);
+  });
+
   test('gives the microphone back when the detector cannot run', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     const { args, service } = arm();

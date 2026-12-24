@@ -503,7 +503,7 @@ export class Webphone extends WebphoneV2 {
   }
 
   @action
-  protected _applyVoicemailDropStatus(callId: string, status: string) {
+  protected _applyVoicemailDropStatus(callId: string, status?: string) {
     const record = this._sessionRecords.get(callId);
     if (!record) return;
     record.normalized = { ...record.normalized, voicemailDropStatus: status };
@@ -567,6 +567,8 @@ export class Webphone extends WebphoneV2 {
     details?: VoicemailDropStatusDetails,
   ) {
     this._applyVoicemailDropStatus(callId, status);
+    // Read before the handlers run: one may clear the status it is told.
+    const session = this._sessionRecords.get(callId)?.normalized;
     this._publishLiveState();
     this._eventEmitter.emit(
       'voicemailDropStatusChanged',
@@ -574,7 +576,6 @@ export class Webphone extends WebphoneV2 {
       status,
       details,
     );
-    const session = this._sessionRecords.get(callId)?.normalized;
     // The record is released once the call ends, e.g. when the other party
     // hangs up mid-drop, so there is no call left to report to the tabs.
     if (!session) {
@@ -586,6 +587,23 @@ export class Webphone extends WebphoneV2 {
       'emitVoicemailDroppedOnPort',
       [session],
     );
+  }
+
+  /**
+   * Gives a call back to the agent after a drop that did not go through. Other
+   * calls are held first, so the agent never speaks into two. The call then
+   * shows its timer and can be held again; the outcome was already reported.
+   * Server only.
+   */
+  async resumeFromVoicemailDrop(callId: string) {
+    try {
+      await this._holdOtherSessions(callId);
+    } catch (error) {
+      this.logger.warn('hold before resuming a dropped call failed', error);
+    }
+    await this.restoreCxVoiceChannel(callId);
+    this._applyVoicemailDropStatus(callId, undefined);
+    this._publishLiveState();
   }
 
   /**
@@ -633,12 +651,19 @@ export class Webphone extends WebphoneV2 {
   }
 
   /**
-   * Listens for the end of the greeting on the RingCX voice channel and plays
-   * nothing. Resolves to whether it started; the result arrives as a
+   * Listens for the end of the greeting on a call, or on the RingCX voice
+   * channel, and plays nothing. Resolves to whether it started; the result arrives as a
    * `greetingEnded`, `greetingDetectionFailed` or `cancelled` status, and
    * {@link cancelVoicemailDrop} stops it.
+   *
+   * `releaseAgent` also turns the call's speaker off and leaves the call silent
+   * on every outcome, so the agent can start another call meanwhile. Give the
+   * call back with {@link resumeFromVoicemailDrop}.
    */
-  async detectGreetingEnd(sessionId: string): Promise<boolean> {
+  async detectGreetingEnd(
+    sessionId: string,
+    { releaseAgent = false }: { releaseAgent?: boolean } = {},
+  ): Promise<boolean> {
     const record = this._sessionRecords.get(sessionId);
     if (
       !record ||
@@ -652,7 +677,7 @@ export class Webphone extends WebphoneV2 {
       return await invokeRoleForValue<boolean>(
         this,
         '_detectGreetingEndOnMediaOwner',
-        [sessionId],
+        [sessionId, releaseAgent],
         webphoneMediaOwnerRole.role,
       );
     } catch (error) {
@@ -793,6 +818,7 @@ export class Webphone extends WebphoneV2 {
   @delegateRole(webphoneMediaOwnerRole)
   protected async _detectGreetingEndOnMediaOwner(
     callId: string,
+    releaseAgent = false,
   ): Promise<boolean> {
     const mediaSession = this._webphoneMedia.getLocalSessionByCallId(callId);
     if (!mediaSession?.rtcPeerConnection || !this._voicemailDrop) {
@@ -800,8 +826,12 @@ export class Webphone extends WebphoneV2 {
     }
     const audioContext =
       await this._voicemailDrop.prepareGreetingEndDetection();
-    // The voicemail must not record the agent; the speaker stays on.
-    await mediaSession.stopSessionAudio({ keepVoiceChannel: true });
+    // The voicemail must not record the agent. The channel is kept, noise
+    // reduction included, because the agent may get the call back.
+    await mediaSession.stopSessionAudio({
+      keepVoiceChannel: true,
+      keepSpeaker: !releaseAgent,
+    });
     await this.setVoicemailDropStatus(
       callId,
       voicemailDropStatus.waitingForGreetingEnd,
@@ -810,6 +840,7 @@ export class Webphone extends WebphoneV2 {
       ...this._armVoicemailDrop(callId),
       webphoneSession: mediaSession,
       audioContext,
+      keepSilent: releaseAgent,
     });
     return true;
   }

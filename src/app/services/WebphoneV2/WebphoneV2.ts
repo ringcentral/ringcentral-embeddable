@@ -1706,7 +1706,7 @@ export class WebphoneV2 extends RcModule {
     }
   }
 
-  private async _holdOtherSessions(currentSessionId: string | null) {
+  protected async _holdOtherSessions(currentSessionId: string | null) {
     for (const record of this._sessionRecords.values()) {
       if (
         record.normalized.id === currentSessionId ||

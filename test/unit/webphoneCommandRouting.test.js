@@ -697,7 +697,7 @@ describe('greeting-end detection for RingCX cloud drops', () => {
     expect(invokeRole).toHaveBeenCalledWith(
       webphone,
       '_detectGreetingEndOnMediaOwner',
-      ['wp-1'],
+      ['wp-1', false],
       { role: 'webphone.mediaOwner', collectResults: true },
     );
   });
@@ -738,6 +738,7 @@ describe('greeting-end detection for RingCX cloud drops', () => {
 
     expect(mediaSession.stopSessionAudio).toHaveBeenCalledWith({
       keepVoiceChannel: true,
+      keepSpeaker: true,
     });
     expect(setStatus).toHaveBeenLastCalledWith('wp-1', waitingForGreetingEnd);
     const args = webphone._voicemailDrop.detectGreetingEnd.mock.calls[0][0];
@@ -746,6 +747,37 @@ describe('greeting-end detection for RingCX cloud drops', () => {
 
     await webphone._cancelVoicemailDropOnMediaOwner('wp-1');
     expect(args.signal.aborted).toBe(true);
+    expect(args.keepSilent).toBe(false);
+
+    // The agent may move on to another call: nothing of this one is heard.
+    await webphone._detectGreetingEndOnMediaOwner('wp-1', true);
+    expect(mediaSession.stopSessionAudio).toHaveBeenLastCalledWith({
+      keepVoiceChannel: true,
+      keepSpeaker: false,
+    });
+    expect(
+      webphone._voicemailDrop.detectGreetingEnd.mock.calls[1][0].keepSilent,
+    ).toBe(true);
+  });
+
+  it('holds other calls before giving a call back, then clears its drop', async () => {
+    const { webphone } = create({ shared: true, isServer: true });
+    seed(webphone, { voicemailDropStatus: greetingEnded });
+    const order = [];
+    jest
+      .spyOn(webphone, '_holdOtherSessions')
+      .mockImplementation(async () => void order.push('hold'));
+    jest
+      .spyOn(webphone, 'restoreCxVoiceChannel')
+      .mockImplementation(async () => void order.push('restore'));
+
+    await webphone.resumeFromVoicemailDrop('wp-1');
+
+    expect(order).toEqual(['hold', 'restore']);
+    expect(webphone._holdOtherSessions).toHaveBeenCalledWith('wp-1');
+    expect(
+      webphone._sessionRecords.get('wp-1').normalized.voicemailDropStatus,
+    ).toBeUndefined();
   });
 });
 

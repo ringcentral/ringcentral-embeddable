@@ -23,6 +23,7 @@ import {
   VoicemailDropAgent,
   type VoicemailDropAgentOutcome,
 } from '../../services/VoicemailDropAgent';
+import { VoicemailDropAgentCall } from '../../services/VoicemailDropAgentCall';
 import type { Webphone } from '../../services/WebphoneV2';
 import {
   SideWidgetView,
@@ -88,6 +89,7 @@ export class VoicemailDropView extends RcViewModule {
     private _portManager: PortManager,
     private _voicemailDropAgent: VoicemailDropAgent,
     private _toast: Toast,
+    private _voicemailDropAgentCall: VoicemailDropAgentCall,
   ) {
     super();
   }
@@ -246,6 +248,10 @@ export class VoicemailDropView extends RcViewModule {
       return 'dropFailed';
     }
     if (item.source === 'agent') {
+      const target = await this._voicemailDropAgent.getFreshTarget(item.id);
+      if (target && !target.extensionNumber) {
+        return this._dropClientOnlyMessage(sessionId, item.id);
+      }
       return this._dropAgentMessage(item.id, {
         transfer: (extensionNumber) =>
           this._transferWebphoneCall(sessionId, extensionNumber),
@@ -317,6 +323,32 @@ export class VoicemailDropView extends RcViewModule {
   }
 
   /**
+   * A message without cloud detection: this app hears the greeting end and
+   * then transfers (service rule CM10), so there is no readiness check. The
+   * wait goes on in the background, so the rep can start the next call.
+   */
+  private async _dropClientOnlyMessage(
+    sessionId: string,
+    messageId: string,
+  ): Promise<VoicemailDropFailure | null> {
+    const extensionNumber =
+      await this._voicemailDropAgent.getAnnouncementExtensionNumber(messageId);
+    if (!extensionNumber) {
+      return AGENT_FAILURES.messageUnavailable;
+    }
+    const started = await this._voicemailDropAgentCall.start(
+      sessionId,
+      extensionNumber,
+    );
+    if (!started) {
+      return 'dropFailed';
+    }
+    void this.close();
+    this._router.push('/dialer');
+    return null;
+  }
+
+  /**
    * Hands the call to the Voicemail Drop Agent service. The rep is off the
    * call once the transfer is accepted; the service plays the message when
    * the greeting ends, so the rep is told it is being delivered, not that it
@@ -346,7 +378,7 @@ export class VoicemailDropView extends RcViewModule {
     transfer: AgentTransfer,
   ): Promise<VoicemailDropAgentOutcome> {
     const target = await this._voicemailDropAgent.getFreshTarget(messageId);
-    if (!target) {
+    if (!target?.extensionNumber) {
       return 'messageUnavailable';
     }
     const ready = await this._voicemailDropAgent.checkReadiness();

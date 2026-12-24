@@ -70,6 +70,10 @@ jest.mock('../../src/app/services/SmartNotes', () => ({
   SmartNotes: class SmartNotes {},
 }));
 
+jest.mock('../../src/app/services/VoicemailDropAgentCall', () => ({
+  VoicemailDropAgentCall: class VoicemailDropAgentCall {},
+}));
+
 jest.mock('../../src/app/views/SmartNotesView', () => ({
   SmartNotesView: class SmartNotesView {},
 }));
@@ -98,6 +102,15 @@ function createCallControlView() {
   const smartNotesView = {
     open: jest.fn(async () => {}),
   };
+  const voicemailDropView = { open: jest.fn(async () => {}) };
+  const voicemailDropAgentCall = {
+    waitingSessionIds: [],
+    isWaiting(id) {
+      return this.waitingSessionIds.includes(id);
+    },
+    takeOver: jest.fn(async () => true),
+  };
+  const voicemailDrop = { canDropVoicemailOnCall: false };
   const view = new CallControlView(
     callAction,
     { isWebphoneMode: true },
@@ -107,14 +120,24 @@ function createCallControlView() {
     {}, // root
     {}, // syncTabView
     {}, // audioCardView
-    { canDropVoicemailOnCall: false },
+    voicemailDrop,
     webphone,
-    {}, // voicemailDropView
+    voicemailDropView,
     smartNotes,
     smartNotesView,
+    voicemailDropAgentCall,
   );
 
-  return { view, callAction, webphone, smartNotes, smartNotesView };
+  return {
+    view,
+    callAction,
+    webphone,
+    smartNotes,
+    smartNotesView,
+    voicemailDrop,
+    voicemailDropView,
+    voicemailDropAgentCall,
+  };
 }
 
 describe('CallControlView actions', () => {
@@ -152,6 +175,35 @@ describe('CallControlView actions', () => {
 
     expect(webphone.hangup).not.toHaveBeenCalled();
     expect(mockBaseOnAction).toHaveBeenCalledWith('hangUp');
+  });
+
+  test('gives a call back while its drop waits for the greeting, and opens the picker otherwise', async () => {
+    const { view, webphone, voicemailDrop, voicemailDropView, voicemailDropAgentCall } =
+      createCallControlView();
+    voicemailDrop.canDropVoicemailOnCall = true;
+    webphone.sessions = [
+      {
+        id: 'wp-1',
+        direction: 'Outbound',
+        partyData: { sessionId: 'real-session-1' },
+        voicemailDropStatus: 'webphone-voicemail-drop-waitingForGreetingEnd',
+      },
+    ];
+    const props = { call: { telephonySessionId: 'real-session-1', webphoneSession: {} } };
+    const voicemail = () =>
+      view.useCallActions(props).find((action) => action.type === 'voicemail');
+    const { onAction } = view.getUIFunctions(props);
+
+    // A local drop on the call cannot be stopped from here.
+    expect(voicemail().disabled).toBe(true);
+    await onAction('voicemail');
+    expect(voicemailDropView.open).toHaveBeenCalledWith('wp-1');
+
+    voicemailDropAgentCall.waitingSessionIds = ['wp-1'];
+    expect(voicemail().disabled).toBe(false);
+    await onAction('voicemail');
+    expect(voicemailDropAgentCall.takeOver).toHaveBeenCalledWith('wp-1');
+    expect(voicemailDropView.open).toHaveBeenCalledTimes(1);
   });
 
   test('keeps the park navigation for real calls', async () => {

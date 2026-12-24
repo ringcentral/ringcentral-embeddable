@@ -101,6 +101,28 @@ describe('voicemail drop agent helpers', () => {
     ]);
   });
 
+  test('CM10: keeps a message without an instance number when it has an announcement extension', () => {
+    const list = parseDropTargetList(
+      {
+        available: true,
+        records: [
+          { messageId: 'm1', label: 'Client only', announcementExtensionNumber: '9001' },
+          { messageId: 'm2', label: 'No number' },
+          {
+            messageId: 'm3',
+            label: 'Malformed',
+            extensionNumber: 'sip:8003@example.test',
+            announcementExtensionNumber: '9003',
+          },
+        ],
+      },
+      60000,
+    );
+    expect(list.targets).toEqual([
+      { messageId: 'm1', label: 'Client only', announcementExtensionNumber: '9001' },
+    ]);
+  });
+
   describe('checkReadiness', () => {
     afterEach(() => {
       delete global.fetch;

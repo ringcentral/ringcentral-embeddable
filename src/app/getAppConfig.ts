@@ -233,6 +233,7 @@ import {
   NoiseReduction,
   VoicemailDrop,
   VoicemailDropAgent,
+  VoicemailDropAgentCall,
   ActiveCallControl as ActiveCallControlV2,
   Call as CallV2,
   CallMonitor as CallMonitorV2,
@@ -505,6 +506,7 @@ export const getAppConfig = <T extends typeof createSharedApp>({
       NoiseReduction,
       VoicemailDropAgent,
       VoicemailDrop,
+      VoicemailDropAgentCall,
       {
         provide: CallingSettings,
         useClass: CallingSettingsV2,

@@ -8,9 +8,11 @@ export interface VoicemailDropAgentTarget {
   readonly durationSeconds?: number;
   /**
    * Where to blind-transfer the call. Valid only while the list is fresh: an
-   * admin repair can renumber it (service guarantee C2).
+   * admin repair can renumber it (service guarantee C2). Absent on a message
+   * without cloud detection: this app must hear the greeting end itself and
+   * use `announcementExtensionNumber`.
    */
-  readonly extensionNumber: string;
+  readonly extensionNumber?: string;
   /**
    * The extension that plays the message as soon as it answers. Transfer to it
    * only once the greeting has ended (service guarantee C8). It changes when

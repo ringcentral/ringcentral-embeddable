@@ -164,6 +164,7 @@ describe('VoicemailDropView', () => {
         checkReadiness: jest.fn(async () => true),
       },
       toast: { success: jest.fn() },
+      voicemailDropAgentCall: { start: jest.fn(async () => true) },
       ...overrides,
     };
     const view = new VoicemailDropView(
@@ -174,6 +175,7 @@ describe('VoicemailDropView', () => {
       dependencies.portManager,
       dependencies.voicemailDropAgent,
       dependencies.toast,
+      dependencies.voicemailDropAgentCall,
     );
     return {
       dependencies,
@@ -257,6 +259,37 @@ describe('VoicemailDropView', () => {
     expect(dependencies.toast.success).toHaveBeenCalledWith({ message: 'agentDropStarted' });
     expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
     expect(dependencies.router.push).toHaveBeenCalledWith('/dialer');
+  });
+
+  describe('a message without cloud detection on a RingEX call (CM10)', () => {
+    const clientOnly = { messageId: 'cloud', label: 'Cloud', announcementExtensionNumber: '9001' };
+
+    test('waits for the greeting here, and frees the rep for the next call', async () => {
+      const { dependencies, handle, view } = createView();
+      dependencies.voicemailDropAgent.getFreshTarget.mockResolvedValue(clientOnly);
+      view.open('session');
+
+      await expect(view._dropMessage(agentItem)).resolves.toBeNull();
+
+      expect(dependencies.voicemailDropAgentCall.start).toHaveBeenCalledWith('session', '9001');
+      expect(dependencies.voicemailDropAgent.checkReadiness).not.toHaveBeenCalled();
+      expect(dependencies.webphone.transfer).not.toHaveBeenCalled();
+      expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
+      expect(dependencies.router.push).toHaveBeenCalledWith('/dialer');
+    });
+
+    test('keeps the picker open when the wait does not start or the message is gone', async () => {
+      const { dependencies, view } = createView();
+      dependencies.voicemailDropAgent.getFreshTarget.mockResolvedValue(clientOnly);
+      view.open('session');
+
+      dependencies.voicemailDropAgentCall.start.mockResolvedValueOnce(false);
+      await expect(view._dropMessage(agentItem)).resolves.toBe('dropFailed');
+
+      dependencies.voicemailDropAgent.getAnnouncementExtensionNumber.mockResolvedValueOnce(null);
+      await expect(view._dropMessage(agentItem)).resolves.toBe('agentMessageUnavailable');
+      expect(dependencies.sideWidgetView.closeContent).not.toHaveBeenCalled();
+    });
   });
 
   test('does not transfer when the media agent is not ready', async () => {
