@@ -12,10 +12,12 @@ import { ContactMatcher } from '@ringcentral-integration/micro-contacts/src/app/
 import { Toast } from '@ringcentral-integration/micro-core/src/app/services';
 import {
   type Attachment,
+  buildConversationId,
   ConversationLogger,
   Conversations as BaseConversations,
   type ConversationsOptions,
   conversationsStatus,
+  getUniqueNumbers,
   MessageSender,
   MessageStore,
   type ReadStatusFilter,
@@ -50,6 +52,8 @@ export type ConversationFilter = ReadStatusFilter | 'Shared';
 
 type FilteredConversations =
   BaseConversations['typeFilteredConversationsMap'][number];
+
+type ConversationsInfo = BaseConversations['allConversationsInfo'];
 
 type OlderConversationsParams = ListMessagesParameters & {
   owner?: 'Any' | 'Shared';
@@ -175,6 +179,39 @@ export class Conversations extends BaseConversations {
 
   private get _embeddableMessageStore(): EmbeddableMessageStore {
     return this._messageStore as EmbeddableMessageStore;
+  }
+
+  /**
+   * Same as the base getter, which logs an error on every refresh for each
+   * message without a sender, such as a voicemail from a blocked caller id.
+   * Those have no numbers to be looked up by, so only the lookup skips them.
+   */
+  @computed((that: Conversations) => [that.allConversations])
+  override get allConversationsInfo(): ConversationsInfo {
+    const map: ConversationsInfo['map'] = new Map();
+    const uniqueConversationMap: ConversationsInfo['uniqueConversationMap'] =
+      new Map();
+    this.allConversations.forEach((conversation) => {
+      map.set(conversation.conversationId, conversation);
+      if (!conversation.from) {
+        return;
+      }
+      try {
+        const uniqueConversationId = buildConversationId(
+          conversation.to?.map(({ phoneNumber }) => phoneNumber!) ?? [],
+          conversation.from.phoneNumber!,
+        );
+        uniqueConversationMap.set(uniqueConversationId, conversation);
+      } catch (error) {
+        // One malformed message must not break the whole list.
+        this.logger.error('buildConversationId error', error);
+      }
+    });
+    return {
+      map,
+      uniqueNumbers: getUniqueNumbers(this.allConversations),
+      uniqueConversationMap,
+    };
   }
 
   /** Whether the voicemail tab offers the `Shared` filter. */
