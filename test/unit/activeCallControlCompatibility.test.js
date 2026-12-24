@@ -640,6 +640,40 @@ describe("ActiveCallControl compatibility routing", () => {
       );
     });
 
+    test("keeps the end mark that hanging up sets on a connected call", () => {
+      const control = createPickupControl({});
+      control._restoreCallsPickedUpHere();
+
+      control._preinsertCall.preinsertStatusMap = { "s-1": "end" };
+      control._restoreCallsPickedUpHere();
+      control._restoreCallsPickedUpHere();
+
+      expect(control._preinsertCall.removePreinsert).not.toHaveBeenCalled();
+    });
+
+    test("keeps the end mark when a picked-up call is hung up", () => {
+      const control = createPickupControl({ mark: "end" });
+      control._restoreCallsPickedUpHere();
+      control._preinsertCall.preinsertStatusMap = {};
+      control._restoreCallsPickedUpHere();
+
+      control._preinsertCall.preinsertStatusMap = { "s-1": "end" };
+      control._restoreCallsPickedUpHere();
+
+      expect(control._preinsertCall.removePreinsert).toHaveBeenCalledTimes(1);
+    });
+
+    test("clears the end mark when the same call is picked up again", () => {
+      const control = createPickupControl({});
+      control._restoreCallsPickedUpHere();
+      control._webphone.sessions[0].id = "wp-3";
+      control._preinsertCall.preinsertStatusMap = { "s-1": "end" };
+
+      control._restoreCallsPickedUpHere();
+
+      expect(control._preinsertCall.removePreinsert).toHaveBeenCalledTimes(1);
+    });
+
     test.each([
       ["the call is still ringing", { mark: "ignore", callStatus: "webphone-session-connecting" }],
       ["the user cancelled the call", { mark: "end", cancelled: true }],

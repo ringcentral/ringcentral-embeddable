@@ -148,6 +148,9 @@ export class ActiveCallControl extends ActiveCallControlBase {
   private readonly _preinsertCall: PreinsertCall;
   private _stopWatchingMissingPresenceCalls?: () => void;
   private _stopWatchingSwitchedCalls?: () => void;
+
+  /** Connected web phone sessions whose older ended mark was already handled. */
+  private _connectedWebphoneSessionIds = new Set<string>();
   private _stopWatchingCxExBridgeFilter?: () => void;
 
   @state
@@ -292,7 +295,12 @@ export class ActiveCallControl extends ActiveCallControlBase {
     this._stopWatchingSwitchedCalls?.();
     this._stopWatchingSwitchedCalls = watch(
       this,
-      () => [this.sessions, this._preinsertCall.preinsertStatusMap] as const,
+      () =>
+        [
+          this.sessions,
+          this._webphone.sessions,
+          this._preinsertCall.preinsertStatusMap,
+        ] as const,
       () => this._restoreHiddenRunningCalls(),
       { multiple: true },
     );
@@ -305,16 +313,21 @@ export class ActiveCallControl extends ActiveCallControlBase {
   }
 
   /**
-   * Ignoring a ring, or the ring ending, marks the telephony session so that
-   * it is hidden from the call list. When the user then picks the same call up
-   * from the HUD or the host page, the mark would hide the connected call, so
-   * it is cleared as soon as this device's web phone is connected to it. The
-   * ring may end after the pickup is answered, hence the watch on the marks.
+   * Ignoring or rejecting a ring marks the telephony session so that it is
+   * hidden from the call list. When the user then picks the same call up from
+   * the HUD or the host page, the mark would hide the connected call, so it is
+   * cleared as soon as this device's web phone is connected to it.
+   *
+   * Hanging up sets the `end` mark too, while the web phone is still connected.
+   * That one must stay, or the call would look like one on another device until
+   * the server ends it. So `end` is only cleared when the session connects.
    */
   private _restoreCallsPickedUpHere(): void {
     if (this._portManager.shared && !this._portManager.isServer) {
       return;
     }
+    const handledSessionIds = this._connectedWebphoneSessionIds;
+    this._connectedWebphoneSessionIds = new Set();
     this._webphone.sessions.forEach((session) => {
       const telephonySessionId = (
         session.partyData as PartyData | null | undefined
@@ -325,9 +338,13 @@ export class ActiveCallControl extends ActiveCallControlBase {
       if (!telephonySessionId || !isConnected) {
         return;
       }
+      this._connectedWebphoneSessionIds.add(session.id);
       const status = this._preinsertCall.preinsertStatusMap[telephonySessionId];
+      const isLeftFromRing =
+        status === 'ignore' ||
+        (status === 'end' && !handledSessionIds.has(session.id));
       if (
-        (status !== 'end' && status !== 'ignore') ||
+        !isLeftFromRing ||
         this._preinsertCall.isCancelledPreinsertSession(telephonySessionId)
       ) {
         return;
