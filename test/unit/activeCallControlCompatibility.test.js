@@ -1,3 +1,4 @@
+const mockBaseHandleSubscription = jest.fn();
 const mockBaseForward = jest.fn(async () => true);
 const mockBaseStartRecord = jest.fn(async () => true);
 const mockBaseStopRecord = jest.fn(async () => true);
@@ -7,6 +8,10 @@ jest.mock(
   "@ringcentral-integration/micro-phone/src/app/services/ActiveCallControl",
   () => ({
     ActiveCallControl: class ActiveCallControl {
+      _handleSubscription(message) {
+        mockBaseHandleSubscription(message);
+      }
+
       async forward(...args) {
         return mockBaseForward(...args);
       }
@@ -599,6 +604,142 @@ describe("ActiveCallControl compatibility routing", () => {
       );
     }
   );
+
+  describe("calls picked up on this device after their ring was hidden", () => {
+    function createPickupControl({
+      mark,
+      callStatus = "webphone-session-connected",
+      cancelled = false,
+      portManager = {},
+    }) {
+      const control = createControl();
+      control.logger = { log: jest.fn() };
+      control._portManager = portManager;
+      control._webphone = {
+        sessions: [
+          { id: "wp-1", callStatus, partyData: { sessionId: "s-1" } },
+          { id: "wp-2", callStatus, partyData: null },
+        ],
+      };
+      control._preinsertCall = {
+        preinsertStatusMap: mark ? { "s-1": mark } : {},
+        isCancelledPreinsertSession: () => cancelled,
+        removePreinsert: jest.fn(async () => {}),
+      };
+      return control;
+    }
+
+    test.each(["end", "ignore"])("clears the %s mark", (mark) => {
+      const control = createPickupControl({ mark });
+
+      control._restoreCallsPickedUpHere();
+
+      expect(control._preinsertCall.removePreinsert).toHaveBeenCalledTimes(1);
+      expect(control._preinsertCall.removePreinsert).toHaveBeenCalledWith(
+        "s-1"
+      );
+    });
+
+    test.each([
+      ["the call is still ringing", { mark: "ignore", callStatus: "webphone-session-connecting" }],
+      ["the user cancelled the call", { mark: "end", cancelled: true }],
+      ["the mark is for a conference merge", { mark: "bringInParty" }],
+      ["the call is not marked", {}],
+      ["running on a client port", { mark: "end", portManager: { shared: true, isServer: false } }],
+    ])("changes nothing when %s", (_name, options) => {
+      const control = createPickupControl(options);
+
+      control._restoreCallsPickedUpHere();
+
+      expect(control._preinsertCall.removePreinsert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("queue calls loaded without a sessionId", () => {
+    const EVENT = "/restapi/v1.0/account/1/extension/2/telephony/sessions";
+
+    function createQueueCallControl(sessionData = {}) {
+      const session = { id: "s-queue", data: { ...sessionData } };
+      const control = createControl();
+      control._rcCallControl = { sessions: [session] };
+      return { control, session };
+    }
+
+    test("takes the sessionId from the event before publishing it", () => {
+      const { control, session } = createQueueCallControl();
+      let publishedId;
+      mockBaseHandleSubscription.mockImplementationOnce(() => {
+        publishedId = session.data.sessionId;
+      });
+      const message = {
+        event: EVENT,
+        body: { telephonySessionId: "s-queue", sessionId: "123" },
+      };
+
+      control._handleSubscription(message);
+
+      expect(publishedId).toBe("123");
+      expect(mockBaseHandleSubscription).toHaveBeenCalledWith(message);
+    });
+
+    test("leaves known ids, other calls and other events alone", () => {
+      const known = createQueueCallControl({ sessionId: "known" });
+      known.control._handleSubscription({
+        event: EVENT,
+        body: { telephonySessionId: "s-queue", sessionId: "123" },
+      });
+      expect(known.session.data.sessionId).toBe("known");
+
+      const missing = createQueueCallControl();
+      [
+        undefined,
+        { event: EVENT },
+        { event: EVENT, body: { telephonySessionId: "s-other", sessionId: "1" } },
+        {
+          event: `${EVENT}/ring`,
+          body: { telephonySessionId: "s-queue", sessionId: "1" },
+        },
+      ].forEach((message) => missing.control._handleSubscription(message));
+      expect(missing.session.data.sessionId).toBeUndefined();
+    });
+
+    test("keeps a picked-up call listed when its server session has no sessionId", () => {
+      const control = createControl();
+      control._webphone = {
+        cxOffhookTelephonySessionIds: [],
+        sessions: [
+          {
+            id: "wp-1",
+            callStatus: "webphone-session-connected",
+            partyData: { sessionId: "s-queue", partyId: "p-4" },
+          },
+        ],
+      };
+      control._presence = { calls: [] };
+      control._ringCX = undefined;
+      control._numberValidate = { getPartyExtensionNumber: jest.fn() };
+      normalizeToActiveCallControlSession.mockImplementationOnce((session) => ({
+        ...session,
+        telephonySessionId: session.id,
+      }));
+      const party = { status: { code: "Answered" } };
+      control.data = {
+        sessions: [
+          { id: "s-queue", telephonySessionId: "s-queue", party },
+          { id: "s-elsewhere", telephonySessionId: "s-elsewhere", party },
+          { id: "s-3", telephonySessionId: "s-3", sessionId: "3", party },
+        ],
+      };
+
+      expect(
+        control.sessions.map(({ id, sessionId }) => [id, sessionId])
+      ).toEqual([
+        ["s-queue", "s-queue"],
+        ["s-elsewhere", undefined],
+        ["s-3", "3"],
+      ]);
+    });
+  });
 
   describe("ringing call actions with the web phone", () => {
     function createRingingControl(webphoneSession = {}) {

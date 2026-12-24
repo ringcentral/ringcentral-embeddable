@@ -85,6 +85,13 @@ const CONNECTED_PARTY_STATUS_CODES = [
   PartyStatusCode.hold,
 ];
 
+const TELEPHONY_SESSIONS_EVENT_PATTERN = /\/telephony\/sessions$/;
+
+type TelephonySessionsMessage = {
+  event?: string;
+  body?: { telephonySessionId?: string; sessionId?: string };
+};
+
 type PartyWithStatusReason = {
   id?: string;
   status?: {
@@ -242,6 +249,39 @@ export class ActiveCallControl extends ActiveCallControlBase {
     super.onReset();
   }
 
+  protected override _handleSubscription(
+    message?: Parameters<ActiveCallControlBase['_handleSubscription']>[0],
+  ): void {
+    this._fillMissingSessionId(message as TelephonySessionsMessage | undefined);
+    super._handleSubscription(message);
+  }
+
+  /**
+   * A call loaded while it waits in a queue can lack its `sessionId`: the
+   * session API never returns it and presence may not list it yet. The call
+   * control library ignores the one in later events, so it is copied here
+   * before the event publishes the session.
+   */
+  private _fillMissingSessionId(message?: TelephonySessionsMessage): void {
+    const { telephonySessionId, sessionId } = message?.body ?? {};
+    if (
+      !telephonySessionId ||
+      !sessionId ||
+      !TELEPHONY_SESSIONS_EVENT_PATTERN.test(message?.event ?? '')
+    ) {
+      return;
+    }
+    const callControl = (
+      this as unknown as { _rcCallControl?: { sessions: TelephonySession[] } }
+    )._rcCallControl;
+    const session = callControl?.sessions.find(
+      ({ id }) => id === telephonySessionId,
+    );
+    if (session && !session.data.sessionId) {
+      session.data.sessionId = sessionId;
+    }
+  }
+
   /**
    * A call switched to another device hangs up the local web phone leg, which
    * marks the telephony session as ended for the preinsert call state and hides
@@ -252,10 +292,51 @@ export class ActiveCallControl extends ActiveCallControlBase {
     this._stopWatchingSwitchedCalls?.();
     this._stopWatchingSwitchedCalls = watch(
       this,
-      () => this.sessions,
-      () => this._restoreCallsSwitchedToOtherDevice(),
+      () => [this.sessions, this._preinsertCall.preinsertStatusMap] as const,
+      () => this._restoreHiddenRunningCalls(),
+      { multiple: true },
     );
+    this._restoreHiddenRunningCalls();
+  }
+
+  private _restoreHiddenRunningCalls(): void {
     this._restoreCallsSwitchedToOtherDevice();
+    this._restoreCallsPickedUpHere();
+  }
+
+  /**
+   * Ignoring a ring, or the ring ending, marks the telephony session so that
+   * it is hidden from the call list. When the user then picks the same call up
+   * from the HUD or the host page, the mark would hide the connected call, so
+   * it is cleared as soon as this device's web phone is connected to it. The
+   * ring may end after the pickup is answered, hence the watch on the marks.
+   */
+  private _restoreCallsPickedUpHere(): void {
+    if (this._portManager.shared && !this._portManager.isServer) {
+      return;
+    }
+    this._webphone.sessions.forEach((session) => {
+      const telephonySessionId = (
+        session.partyData as PartyData | null | undefined
+      )?.sessionId;
+      const isConnected =
+        session.callStatus === sessionStatus.connected ||
+        session.callStatus === sessionStatus.onHold;
+      if (!telephonySessionId || !isConnected) {
+        return;
+      }
+      const status = this._preinsertCall.preinsertStatusMap[telephonySessionId];
+      if (
+        (status !== 'end' && status !== 'ignore') ||
+        this._preinsertCall.isCancelledPreinsertSession(telephonySessionId)
+      ) {
+        return;
+      }
+      this.logger.log('restore call picked up on this device', {
+        telephonySessionId,
+      });
+      void this._preinsertCall.removePreinsert(telephonySessionId);
+    });
   }
 
   private _restoreCallsSwitchedToOtherDevice(): void {
@@ -614,15 +695,37 @@ export class ActiveCallControl extends ActiveCallControlBase {
         .cxOffhookTelephonySessionIds ?? []),
       ...this._listCxRcExtBridgeTelephonySessionIds(),
     ]);
-    const telephonySessions = this.data.sessions.filter((session) => {
-      const telephonySessionId = session.telephonySessionId ?? session.id;
-      return !hiddenTelephonyIds.has(telephonySessionId);
-    });
+    const telephonySessions = this.data.sessions
+      .filter((session) => {
+        const telephonySessionId = session.telephonySessionId ?? session.id;
+        return !hiddenTelephonyIds.has(telephonySessionId);
+      })
+      .map((session) => this._withLocalSessionId(session));
     const fallbackSessions = this._getFallbackSessions().filter((session) => {
       const telephonySessionId = session.telephonySessionId ?? session.id;
       return !hiddenTelephonyIds.has(telephonySessionId);
     });
     return [...telephonySessions, ...fallbackSessions];
+  }
+
+  /**
+   * `CallMonitor` drops calls without a `sessionId`, which would end a running
+   * web phone call in the UI as soon as such a server session replaces its
+   * fallback session. Use the same stand-in id as the fallback session.
+   */
+  private _withLocalSessionId(
+    session: ActiveCallControlSessionData,
+  ): ActiveCallControlSessionData {
+    const telephonySessionId = session.telephonySessionId ?? session.id;
+    if (
+      session.sessionId ||
+      !this._webphone.sessions.some(
+        ({ partyData }) => partyData?.sessionId === telephonySessionId,
+      )
+    ) {
+      return session;
+    }
+    return { ...session, sessionId: telephonySessionId };
   }
 
   private _listCxRcExtBridgeTelephonySessionIds(): string[] {
