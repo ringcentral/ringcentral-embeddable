@@ -61,6 +61,6 @@ export default {
     'Cloud messages are not set up for your account. Ask your admin.',
   refreshCloudMessages: 'Refresh cloud messages',
   retry: 'Retry',
-  silenceDurationLocalOnly:
-    'Applies to local messages. Your admin sets it for cloud messages.',
+  silenceDurationScope:
+    'Applies to local messages, and to cloud messages on RingCX calls. Your admin sets it for cloud messages on RingEX calls.',
 } as const;

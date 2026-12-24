@@ -96,6 +96,7 @@ const COMMAND_METHODS = [
   // App-specific: validates against the server's session records before
   // delegating the media work to the owner tab.
   'dropVoicemailMessage',
+  'detectGreetingEnd',
   'cancelVoicemailDrop',
   'restoreCxVoiceChannel',
   // App-specific: both write into the server's session records, so a call from
@@ -632,6 +633,35 @@ export class Webphone extends WebphoneV2 {
   }
 
   /**
+   * Listens for the end of the greeting on the RingCX voice channel and plays
+   * nothing. Resolves to whether it started; the result arrives as a
+   * `greetingEnded`, `greetingDetectionFailed` or `cancelled` status, and
+   * {@link cancelVoicemailDrop} stops it.
+   */
+  async detectGreetingEnd(sessionId: string): Promise<boolean> {
+    const record = this._sessionRecords.get(sessionId);
+    if (
+      !record ||
+      record.finalized ||
+      record.normalized.isOnHold ||
+      isVoicemailDropRunning(record.normalized.voicemailDropStatus)
+    ) {
+      return false;
+    }
+    try {
+      return await invokeRoleForValue<boolean>(
+        this,
+        '_detectGreetingEndOnMediaOwner',
+        [sessionId],
+        webphoneMediaOwnerRole.role,
+      );
+    } catch (error) {
+      this.logger.error('detectGreetingEnd fail', error);
+      return false;
+    }
+  }
+
+  /**
    * Server endpoint for every allow-listed command.
    *
    * Invokes the runtime's own implementation directly so the prototype override
@@ -740,34 +770,67 @@ export class Webphone extends WebphoneV2 {
       callId,
       voicemailDropStatus.waitingForGreetingEnd,
     );
-    const abortController = new AbortController();
-    this._voicemailDropAborts.get(callId)?.abort();
-    this._voicemailDropAborts.set(callId, abortController);
+    const { signal, updateStatus } = this._armVoicemailDrop(callId);
     void this._voicemailDrop.dropVoicemailMessage({
       webphoneSession: mediaSession,
       audioBuffer,
       audioContext,
       // The owner of a kept session decides when the call ends.
       endCall: keepSession ? async () => undefined : () => this.hangup(callId),
-      updateStatus: (status: string) => {
+      updateStatus: (status: string) =>
+        // The message length lets the caller show how far the drop is.
+        updateStatus(
+          status,
+          status === voicemailDropStatus.sending
+            ? { messageDuration: audioBuffer.duration }
+            : undefined,
+        ),
+      signal,
+    });
+    return true;
+  }
+
+  @delegateRole(webphoneMediaOwnerRole)
+  protected async _detectGreetingEndOnMediaOwner(
+    callId: string,
+  ): Promise<boolean> {
+    const mediaSession = this._webphoneMedia.getLocalSessionByCallId(callId);
+    if (!mediaSession?.rtcPeerConnection || !this._voicemailDrop) {
+      return false;
+    }
+    const audioContext =
+      await this._voicemailDrop.prepareGreetingEndDetection();
+    // The voicemail must not record the agent; the speaker stays on.
+    await mediaSession.stopSessionAudio({ keepVoiceChannel: true });
+    await this.setVoicemailDropStatus(
+      callId,
+      voicemailDropStatus.waitingForGreetingEnd,
+    );
+    void this._voicemailDrop.detectGreetingEnd({
+      ...this._armVoicemailDrop(callId),
+      webphoneSession: mediaSession,
+      audioContext,
+    });
+    return true;
+  }
+
+  /** Replaces any drop on the call, and reports the new one's progress. */
+  private _armVoicemailDrop(callId: string) {
+    const abortController = new AbortController();
+    this._voicemailDropAborts.get(callId)?.abort();
+    this._voicemailDropAborts.set(callId, abortController);
+    return {
+      signal: abortController.signal,
+      updateStatus: (status: string, details?: VoicemailDropStatusDetails) => {
         if (
           !isVoicemailDropRunning(status) &&
           this._voicemailDropAborts.get(callId) === abortController
         ) {
           this._voicemailDropAborts.delete(callId);
         }
-        // The message length lets the caller show how far the drop is.
-        void this.setVoicemailDropStatus(
-          callId,
-          status,
-          status === voicemailDropStatus.sending
-            ? { messageDuration: audioBuffer.duration }
-            : undefined,
-        );
+        void this.setVoicemailDropStatus(callId, status, details);
       },
-      signal: abortController.signal,
-    });
-    return true;
+    };
   }
 
   @delegateRole(webphoneMediaOwnerRole)

@@ -273,10 +273,10 @@ describe('VoicemailDropSettingsPanel', () => {
       expect(screen.getAllByRole('button', { name: /^edit/ })).toHaveLength(1);
       expect(screen.getAllByRole('button', { name: /^delete/ })).toHaveLength(1);
       expect(AudioPreview).toHaveBeenCalledTimes(1);
-      expect(screen.getByText('silenceDurationLocalOnly')).toBeInTheDocument();
+      expect(screen.getByText('silenceDurationScope')).toBeInTheDocument();
     });
 
-    test('with cloud messages only, hides local messages, adding, and the silence setting', () => {
+    test('with cloud messages only, hides local messages and adding, and keeps the silence setting', () => {
       const props = createProps({
         messages: localMessages,
         localEnabled: false,
@@ -290,7 +290,9 @@ describe('VoicemailDropSettingsPanel', () => {
       expect(screen.queryByText('Local greeting')).toBeNull();
       expect(screen.queryByTestId('voicemailDropSource-agent')).toBeNull();
       expect(screen.queryByRole('button', { name: 'addMessage' })).toBeNull();
-      expect(screen.queryByRole('slider')).toBeNull();
+      // RingCX calls drop cloud messages by it.
+      expect(screen.getByRole('slider')).toBeInTheDocument();
+      expect(screen.getByText('silenceDurationScope')).toBeInTheDocument();
     });
 
     test('explains an account without the service, and a failed load', () => {
@@ -346,7 +348,7 @@ describe('VoicemailDropSettingsPanel', () => {
       const props = createProps({ onLoadAgent: jest.fn(async () => {}) });
       render(<VoicemailDropSettingsPanel {...props} />);
       expect(screen.queryByTestId('voicemailDropRefreshCloud')).toBeNull();
-      expect(screen.queryByText('silenceDurationLocalOnly')).toBeNull();
+      expect(screen.queryByText('silenceDurationScope')).toBeNull();
       expect(props.onLoadAgent).not.toHaveBeenCalled();
     });
   });

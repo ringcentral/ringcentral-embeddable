@@ -663,6 +663,92 @@ describe('voicemail drop on a kept session (RingCX offhook)', () => {
   });
 });
 
+describe('greeting-end detection for RingCX cloud drops', () => {
+  const { greetingEnded, waitingForGreetingEnd } = voicemailDropStatus;
+
+  function seed(webphone, overrides = {}) {
+    webphone._sessionRecords.set('wp-1', {
+      normalized: { id: 'wp-1', ...overrides },
+      finalized: false,
+    });
+  }
+
+  it('routes the command from a tab to the server', async () => {
+    const { webphone } = create({ shared: true, isServer: false });
+    const spy = jest
+      .spyOn(webphone, '_executeRuntimeCommand')
+      .mockResolvedValue(true);
+
+    await webphone.detectGreetingEnd('wp-1');
+
+    expect(spy).toHaveBeenCalledWith('detectGreetingEnd', ['wp-1']);
+  });
+
+  it('asks the media owner, also after an earlier drop on the session', async () => {
+    const { webphone } = create({ shared: true, isServer: true });
+    seed(webphone, { voicemailDropStatus: greetingEnded });
+    invokeRole.mockResolvedValue([
+      { clientId: 'tab-1', status: 'fulfilled', value: true },
+    ]);
+
+    await expect(
+      webphone.detectGreetingEnd('wp-1'),
+    ).resolves.toBe(true);
+    expect(invokeRole).toHaveBeenCalledWith(
+      webphone,
+      '_detectGreetingEndOnMediaOwner',
+      ['wp-1'],
+      { role: 'webphone.mediaOwner', collectResults: true },
+    );
+  });
+
+  it.each([
+    ['the call is on hold', { isOnHold: true }],
+    ['a drop is running', { voicemailDropStatus: waitingForGreetingEnd }],
+  ])('refuses when %s', async (_name, overrides) => {
+    const { webphone } = create({ shared: true, isServer: true });
+    seed(webphone, overrides);
+
+    await expect(webphone.detectGreetingEnd('wp-1')).resolves.toBe(false);
+    await expect(webphone.detectGreetingEnd('unknown')).resolves.toBe(false);
+    expect(invokeRole).not.toHaveBeenCalled();
+  });
+
+  it('listens on the media owner, silences the agent, and can be stopped', async () => {
+    const { webphone } = create({ shared: true, isServer: true });
+    const audioContext = {};
+    const mediaSession = {
+      rtcPeerConnection: {},
+      stopSessionAudio: jest.fn(async () => {}),
+    };
+    webphone._webphoneMedia.getLocalSessionByCallId = jest.fn(
+      () => mediaSession,
+    );
+    webphone._voicemailDrop = {
+      prepareGreetingEndDetection: jest.fn(async () => audioContext),
+      detectGreetingEnd: jest.fn(async () => {}),
+    };
+    const setStatus = jest
+      .spyOn(webphone, 'setVoicemailDropStatus')
+      .mockResolvedValue(undefined);
+
+    await expect(
+      webphone._detectGreetingEndOnMediaOwner('wp-1'),
+    ).resolves.toBe(true);
+
+    expect(mediaSession.stopSessionAudio).toHaveBeenCalledWith({
+      keepVoiceChannel: true,
+    });
+    expect(setStatus).toHaveBeenLastCalledWith('wp-1', waitingForGreetingEnd);
+    const args = webphone._voicemailDrop.detectGreetingEnd.mock.calls[0][0];
+    expect(args.webphoneSession).toBe(mediaSession);
+    expect(args.audioContext).toBe(audioContext);
+
+    await webphone._cancelVoicemailDropOnMediaOwner('wp-1');
+    expect(args.signal.aborted).toBe(true);
+  });
+});
+
 describe('auto-hold while a voicemail is dropping', () => {
   function recordFor(id, overrides = {}) {
     return {

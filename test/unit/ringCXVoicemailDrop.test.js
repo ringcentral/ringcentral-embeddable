@@ -2,8 +2,9 @@
 // that carries the CX audio (the offhook session). CxVoicemailDrop follows the
 // drop: it hangs up the CX call once the message ends and puts the voice
 // channel back when the CX call ends, so the next CX call has working audio.
-// A cloud message from the Voicemail Drop Agent service is dropped instead by
-// a cold transfer of the CX call to the message's RingEX extension.
+// A cloud message from the Voicemail Drop Agent service plays nothing here: once
+// the greeting ends, the CX call is cold-transferred to the RingEX announcement
+// extension that plays the message.
 
 jest.mock('../../src/ringcx/services/CxActiveCallControl', () => ({
   CxActiveCallControl: class CxActiveCallControl {},
@@ -71,10 +72,11 @@ function createVoicemailDrop({
   };
   const cxActiveCallControl = { hangUp: jest.fn(async () => undefined) };
   const cxCallDisposition = { isDisposed: jest.fn(() => disposed) };
-  const toast = { danger: jest.fn() };
+  const toast = { danger: jest.fn(), success: jest.fn() };
   const webphone = {
     cxOffhookSessionId: offhookSessionId,
     dropVoicemailMessage: jest.fn(async () => dropStarts),
+    detectGreetingEnd: jest.fn(async () => dropStarts),
     cancelVoicemailDrop: jest.fn(async () => true),
     restoreCxVoiceChannel: jest.fn(async () => undefined),
     onVoicemailDropStatusChanged: jest.fn((handler) => {
@@ -86,7 +88,7 @@ function createVoicemailDrop({
     hasVoicemailDropAgentTargets: hasAgentTargets,
     ringExMainNumber: mainNumber,
     setVoicemailDropHandler: jest.fn(),
-    setVoicemailDropAgentTransferHandler: jest.fn(),
+    setVoicemailDropAgentHandler: jest.fn(),
     openVoicemailDropForCxCall: jest.fn(async () => undefined),
     closeVoicemailDropForCxCall: jest.fn(async () => undefined),
   };
@@ -109,6 +111,7 @@ function createVoicemailDrop({
     cxClient,
     cxPresence,
     cxActiveCallControl,
+    toast,
     webphone,
     host,
     bridge,
@@ -362,38 +365,46 @@ describe('CxVoicemailDrop.getDropStatus and getDrop', () => {
 });
 
 describe('CxVoicemailDrop cloud messages', () => {
-  const cloudOnly = {
-    hasPermission: false,
-    offhookSessionId: null,
-    hasAgentTargets: true,
-  };
+  const cloudOnly = { hasPermission: false, hasAgentTargets: true };
+  const ANNOUNCEMENT = '9001';
+  const { greetingEnded, waitingForGreetingEnd } = voicemailDropStatus;
 
-  test('offers a drop with cloud messages only, without a voice channel', () => {
+  async function startCloudDrop(options = {}) {
+    const context = createVoicemailDrop({ ...cloudOnly, ...options });
+    await expect(
+      context.voicemailDrop.startAgentDrop(CX_CALL_ID, ANNOUNCEMENT),
+    ).resolves.toBe(true);
+    return context;
+  }
+
+  test('offers a drop with cloud messages only', () => {
     const { voicemailDrop } = createVoicemailDrop(cloudOnly);
 
     expect(voicemailDrop.canDropVoicemail(CX_CALL_ID)).toBe(true);
   });
 
-  test.each([
-    ['the RingEX main number is unknown', { ...cloudOnly, mainNumber: null }],
-    ['the service lists no messages', { ...cloudOnly, hasAgentTargets: false }],
-    ['the call is inbound', { ...cloudOnly, call: createCall({ callType: 'INBOUND' }) }],
-    ['the call has ended', { ...cloudOnly, call: createCall({ endedCall: true }) }],
-  ])('offers no cloud drop when %s', (_name, options) => {
-    const { voicemailDrop } = createVoicemailDrop(options);
+  const refusals = [
+    // Without the voice channel Embeddable cannot hear the greeting.
+    ['there is no voice channel', { offhookSessionId: null }],
+    ['the RingEX main number is unknown', { mainNumber: null }],
+    ['the service lists no messages', { hasAgentTargets: false }],
+    ['the call is inbound', { call: createCall({ callType: 'INBOUND' }) }],
+    ['the call has ended', { call: createCall({ endedCall: true }) }],
+    ['the call is unknown', { call: null }],
+  ];
+
+  test.each(refusals)('offers and starts no cloud drop when %s', async (_name, options) => {
+    const { voicemailDrop, webphone } = createVoicemailDrop({ ...cloudOnly, ...options });
 
     expect(voicemailDrop.canDropVoicemail(CX_CALL_ID)).toBe(false);
+    await expect(voicemailDrop.startAgentDrop(CX_CALL_ID, ANNOUNCEMENT)).resolves.toBe(false);
+    expect(webphone.detectGreetingEnd).not.toHaveBeenCalled();
   });
 
   test.each([
     ['both sources', { hasAgentTargets: true }, { includeLocal: true, includeAgent: true }],
     ['local messages only', {}, { includeLocal: true, includeAgent: false }],
     ['cloud messages only', cloudOnly, { includeLocal: false, includeAgent: true }],
-    [
-      'cloud messages only, when local ones have no voice channel',
-      { offhookSessionId: null, hasAgentTargets: true },
-      { includeLocal: false, includeAgent: true },
-    ],
   ])('opens the picker with %s', async (_name, options, sources) => {
     const { voicemailDrop, host } = createVoicemailDrop(options);
 
@@ -402,67 +413,169 @@ describe('CxVoicemailDrop cloud messages', () => {
     expect(host.openVoicemailDropForCxCall).toHaveBeenCalledWith(CX_CALL_ID, sources);
   });
 
-  test('registers its transfer with the host', async () => {
-    const { voicemailDrop, host } = createVoicemailDrop(cloudOnly);
-    const transfer = jest.spyOn(voicemailDrop, 'transferToAgent');
-    const [handler] = host.setVoicemailDropAgentTransferHandler.mock.calls[0];
+  test('registers its drop with the host and opens the disposition once it starts', async () => {
+    const { host, routedSideWidgetView, webphone } = createVoicemailDrop(cloudOnly);
+    const [handler] = host.setVoicemailDropAgentHandler.mock.calls[0];
 
-    await handler(CX_CALL_ID, '8001');
+    await expect(handler(CX_CALL_ID, ANNOUNCEMENT)).resolves.toBe(true);
 
-    expect(transfer).toHaveBeenCalledWith(CX_CALL_ID, '8001');
+    expect(webphone.detectGreetingEnd).toHaveBeenCalledWith(OFFHOOK_SESSION_ID);
+    expect(routedSideWidgetView.showPage).toHaveBeenCalledWith(cxPath.disposition(CX_CALL_ID));
   });
 
-  test('cold-transfers the call to the RingEX extension', async () => {
-    const { voicemailDrop, cxClient, webphone } = createVoicemailDrop(cloudOnly);
+  test('VF1: does not transfer before the greeting ends', async () => {
+    const { voicemailDrop, cxClient, webphone, reportStatus } = await startCloudDrop();
+    await reportStatus(waitingForGreetingEnd);
 
-    await expect(voicemailDrop.transferToAgent(CX_CALL_ID, '8001')).resolves.toBe(true);
-
-    expect(cxClient.coldTransferCall).toHaveBeenCalledWith({
-      dialDest: '+16504360000*8001@RC_EXT',
-    });
+    expect(voicemailDrop.getDropStatus(CX_CALL_ID)).toBe(waitingForGreetingEnd);
+    expect(voicemailDrop.canDropVoicemail(CX_CALL_ID)).toBe(false);
+    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
     // Nothing plays from the agent's line.
     expect(webphone.dropVoicemailMessage).not.toHaveBeenCalled();
+  });
+
+  test('cold-transfers to the announcement extension once the greeting ends', async () => {
+    const { voicemailDrop, call, bridge, cxActiveCallControl, cxClient, toast, reportStatus } =
+      await startCloudDrop();
+
+    await reportStatus(greetingEnded);
+
+    expect(cxClient.coldTransferCall.mock.calls).toEqual([
+      [{ dialDest: '+16504360000*9001@RC_EXT' }],
+    ]);
+    expect(toast.success).toHaveBeenCalledWith({ message: 'agentMessageDelivering' });
+    expect(bridge.onVoicemailDropped.mock.calls).toEqual([[call, voicemailDropStatus.finished]]);
+    expect(voicemailDrop.drops).toEqual({});
+    // RingCX ends the agent's leg itself.
+    expect(cxActiveCallControl.hangUp).not.toHaveBeenCalled();
+  });
+
+  test('gives the call back when RingCX refuses the transfer', async () => {
+    const { voicemailDrop, call, bridge, cxClient, toast, webphone, reportStatus } =
+      await startCloudDrop();
+    cxClient.coldTransferCall.mockRejectedValue({ status: 'FAILURE' });
+
+    await reportStatus(greetingEnded);
+
+    expect(webphone.restoreCxVoiceChannel).toHaveBeenCalledWith(OFFHOOK_SESSION_ID);
+    expect(toast.danger).toHaveBeenCalledWith({ message: 'agentTransferFailed' });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(bridge.onVoicemailDropped.mock.calls).toEqual([[call, voicemailDropStatus.terminated]]);
+    expect(voicemailDrop.canDropVoicemail(CX_CALL_ID)).toBe(true);
+  });
+
+  test('VF4: keeps the agent on the call when no greeting end is found', async () => {
+    const { voicemailDrop, cxActiveCallControl, cxClient, toast, reportStatus } =
+      await startCloudDrop();
+
+    await reportStatus(voicemailDropStatus.greetingDetectionFailed);
+
+    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+    expect(cxActiveCallControl.hangUp).not.toHaveBeenCalled();
+    expect(toast.danger).toHaveBeenCalledWith({ message: 'greetingNotDetectedOnCall' });
     expect(voicemailDrop.drops).toEqual({});
   });
 
-  test('reports a transfer RingCX refuses', async () => {
-    const { voicemailDrop, cxClient } = createVoicemailDrop(cloudOnly);
-    cxClient.coldTransferCall.mockRejectedValue({ status: 'FAILURE' });
+  test('take-over stops the wait, and nothing is transferred', async () => {
+    const { voicemailDrop, cxClient, webphone, reportStatus } = await startCloudDrop();
 
-    await expect(voicemailDrop.transferToAgent(CX_CALL_ID, '8001')).resolves.toBe(false);
+    await expect(voicemailDrop.takeOver(CX_CALL_ID)).resolves.toBe(true);
+    await reportStatus(voicemailDropStatus.cancelled);
+    await reportStatus(greetingEnded);
 
-    expect(voicemailDrop.logger.warn).toHaveBeenCalledWith(
-      'CX voicemail drop agent transfer failed',
-      { status: 'FAILURE' },
-    );
+    expect(webphone.cancelVoicemailDrop).toHaveBeenCalledWith(OFFHOOK_SESSION_ID);
+    expect(voicemailDrop.drops).toEqual({});
+    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+  });
+
+  test('does not transfer the next call when the customer hangs up first', async () => {
+    const { call, bridge, cxClient, endCall, reportStatus } = await startCloudDrop();
+
+    await endCall();
+    await reportStatus(greetingEnded);
+
+    expect(bridge.onVoicemailDropped.mock.calls).toEqual([[call, voicemailDropStatus.cancelled]]);
+    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+  });
+
+  test('does not transfer a call already marked as ended', async () => {
+    const { voicemailDrop, call, cxClient, reportStatus } = await startCloudDrop({
+      call: createCall(),
+    });
+    call.endedCall = true;
+
+    await reportStatus(greetingEnded);
+
+    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+    expect(voicemailDrop.drops).toEqual({});
   });
 
   test.each([
-    ['the RingEX main number is unknown', { ...cloudOnly, mainNumber: null }],
-    ['the call has ended', { ...cloudOnly, call: createCall({ endedCall: true }) }],
-    ['the call is unknown', { ...cloudOnly, call: null }],
-  ])('does not transfer when %s', async (_name, options) => {
-    const { voicemailDrop, cxClient } = createVoicemailDrop(options);
+    ['accepts', (settle) => settle.resolve({ status: 'OK' }), voicemailDropStatus.finished],
+    ['refuses', (settle) => settle.reject({ status: 'FAILURE' }), voicemailDropStatus.terminated],
+  ])(
+    'reports one result when the call ends before RingCX %s the transfer',
+    async (_name, answer, status) => {
+      const { call, bridge, cxClient, toast, endCall, reportStatus } = await startCloudDrop();
+      let settle;
+      cxClient.coldTransferCall.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = { resolve, reject };
+          }),
+      );
+      await reportStatus(greetingEnded);
 
-    await expect(voicemailDrop.transferToAgent(CX_CALL_ID, '8001')).resolves.toBe(false);
+      await endCall();
+      answer(settle);
+      await flush();
 
-    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+      expect(bridge.onVoicemailDropped.mock.calls).toEqual([[call, status]]);
+      // The agent is no longer on the call.
+      expect(toast.danger).not.toHaveBeenCalled();
+    },
+  );
+
+  test('records nothing when the wait does not start', async () => {
+    const { voicemailDrop, routedSideWidgetView, webphone, endCall } = createVoicemailDrop({
+      ...cloudOnly,
+      dropStarts: false,
+    });
+
+    await expect(voicemailDrop.dropAgentMessage(CX_CALL_ID, ANNOUNCEMENT)).resolves.toBe(false);
+
+    expect(voicemailDrop.drops).toEqual({});
+    expect(routedSideWidgetView.showPage).not.toHaveBeenCalled();
+    await endCall();
+    expect(webphone.restoreCxVoiceChannel).not.toHaveBeenCalled();
   });
 
-  test('does not transfer while a local drop runs on the call', async () => {
-    const { voicemailDrop, cxClient } = createVoicemailDrop({ hasAgentTargets: true });
+  test('does not get stuck when the wait fails before it returns', async () => {
+    const { voicemailDrop, toast, webphone, reportStatus } = createVoicemailDrop(cloudOnly);
+    webphone.detectGreetingEnd.mockImplementation(async () => {
+      await reportStatus(voicemailDropStatus.greetingDetectionFailed);
+      return true;
+    });
+
+    await voicemailDrop.startAgentDrop(CX_CALL_ID, ANNOUNCEMENT);
+
+    expect(voicemailDrop.drops).toEqual({});
+    expect(toast.danger).toHaveBeenCalledTimes(1);
+  });
+
+  test('a local message still hangs up when no greeting end is found', async () => {
+    const { voicemailDrop, cxActiveCallControl, reportStatus } = createVoicemailDrop({
+      hasAgentTargets: true,
+    });
     await voicemailDrop.startDrop(CX_CALL_ID, MESSAGE_ID);
 
-    await expect(voicemailDrop.transferToAgent(CX_CALL_ID, '8001')).resolves.toBe(false);
+    await reportStatus(voicemailDropStatus.greetingDetectionFailed);
 
-    expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+    expect(cxActiveCallControl.hangUp).toHaveBeenCalledWith('session-1');
   });
 
   test('does not play a local message when only cloud messages are allowed', async () => {
-    const { voicemailDrop, webphone } = createVoicemailDrop({
-      hasPermission: false,
-      hasAgentTargets: true,
-    });
+    const { voicemailDrop, webphone } = createVoicemailDrop(cloudOnly);
 
     await expect(voicemailDrop.startDrop(CX_CALL_ID, MESSAGE_ID)).resolves.toBe(false);
 

@@ -179,6 +179,26 @@ export class VoicemailDropAgent extends RcModule {
     messageId: string,
   ): Promise<VoicemailDropAgentTarget | null> {
     await this.fetchTargetsIfStale();
+    return this._findFreshTarget(messageId);
+  }
+
+  /**
+   * The extension that plays the message, for a call whose greeting Embeddable listens to
+   * itself (C8), or null when it cannot be dropped that way. Always reloads
+   * the list: the transfer comes only after the greeting, and replacing the
+   * audio changes the number.
+   */
+  @delegate('server')
+  async getAnnouncementExtensionNumber(
+    messageId: string,
+  ): Promise<string | null> {
+    await this.fetchTargets();
+    return (
+      this._findFreshTarget(messageId)?.announcementExtensionNumber ?? null
+    );
+  }
+
+  private _findFreshTarget(messageId: string): VoicemailDropAgentTarget | null {
     if (!this.isFresh) return null;
     return (
       this.targets.find((target) => target.messageId === messageId) ?? null

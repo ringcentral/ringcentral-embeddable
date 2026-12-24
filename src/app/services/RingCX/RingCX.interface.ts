@@ -79,8 +79,8 @@ export interface CxHostIntegration {
   readonly hasVoicemailDropPermission: boolean;
   /**
    * Whether the Voicemail Drop Agent service lists cloud messages for the
-   * user's RingEX account. A CX call drops one by a cold transfer to its
-   * extension.
+   * user's RingEX account that a CX call can drop: Embeddable hears the
+   * greeting end, then cold-transfers to the message's announcement extension.
    */
   readonly hasVoicemailDropAgentTargets: boolean;
   /**
@@ -103,13 +103,17 @@ export interface CxHostIntegration {
     handler: (cxCallId: string, messageId: string) => Promise<boolean>,
   ): void;
   /**
-   * Hand CX calls to the agent service through `handler`, which cold-transfers
-   * the call to a RingEX extension and resolves to whether RingCX accepted it.
-   * The host checks the message and the service's readiness first. Per port,
-   * as {@link setVoicemailDropHandler}.
+   * Drop cloud messages on CX calls through `handler`, which waits for the
+   * greeting to end, transfers the call to the message's announcement
+   * extension, and resolves to whether the wait started. The host looks the
+   * extension up first. Per port, as
+   * {@link setVoicemailDropHandler}.
    */
-  setVoicemailDropAgentTransferHandler(
-    handler: (cxCallId: string, extensionNumber: string) => Promise<boolean>,
+  setVoicemailDropAgentHandler(
+    handler: (
+      cxCallId: string,
+      announcementExtensionNumber: string,
+    ) => Promise<boolean>,
   ): void;
 }
 

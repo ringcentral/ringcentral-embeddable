@@ -11,6 +11,12 @@ export interface VoicemailDropAgentTarget {
    * admin repair can renumber it (service guarantee C2).
    */
   readonly extensionNumber: string;
+  /**
+   * The extension that plays the message as soon as it answers. Transfer to it
+   * only once the greeting has ended (service guarantee C8). It changes when
+   * the admin replaces the audio.
+   */
+  readonly announcementExtensionNumber?: string;
 }
 
 /** The last answer the service gave for the rep's account. */

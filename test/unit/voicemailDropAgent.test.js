@@ -84,6 +84,23 @@ describe('voicemail drop agent helpers', () => {
     });
   });
 
+  test('reads the announcement extension, digits only', () => {
+    const list = parseDropTargetList(
+      {
+        available: true,
+        records: [
+          { ...target, announcementExtensionNumber: '9001' },
+          { ...target, messageId: 'm2', announcementExtensionNumber: 'sip:9002@example.test' },
+        ],
+      },
+      60000,
+    );
+    expect(list.targets).toEqual([
+      { ...target, announcementExtensionNumber: '9001' },
+      { ...target, messageId: 'm2' },
+    ]);
+  });
+
   describe('checkReadiness', () => {
     afterEach(() => {
       delete global.fetch;
@@ -285,6 +302,24 @@ describe('VoicemailDropAgent', () => {
     await agent.fetchTargets();
     expect(global.fetch).not.toHaveBeenCalled();
     expect(agent.listStatus).toBe('idle');
+  });
+
+  test('C8: always reloads the list for the announcement extension', async () => {
+    const announced = { ...target, announcementExtensionNumber: '9001' };
+    global.fetch = jest.fn(async () => listResponse([announced]));
+    const { agent } = createAgent();
+    await agent.fetchTargets();
+    await expect(agent.getAnnouncementExtensionNumber('m1')).resolves.toBe('9001');
+
+    // Replacing the audio changes the number while the list is still fresh.
+    global.fetch = jest.fn(async () =>
+      listResponse([{ ...announced, announcementExtensionNumber: '9002' }]),
+    );
+    await expect(agent.getAnnouncementExtensionNumber('m1')).resolves.toBe('9002');
+
+    await expect(agent.getAnnouncementExtensionNumber('gone')).resolves.toBeNull();
+    global.fetch = jest.fn(async () => listResponse([target]));
+    await expect(agent.getAnnouncementExtensionNumber('m1')).resolves.toBeNull();
   });
 
   test('C2: a transfer target comes from a fresh list', async () => {

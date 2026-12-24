@@ -14,6 +14,7 @@ import {
   StoragePlugin,
 } from '@ringcentral-integration/next-core';
 
+import voicemailAgentGreetingEndDetectorWorklet from './voicemail-agent-greeting-end-detector.worklet.js';
 import voicemailGreetingEndDetectorWorklet from './voicemail-greeting-end-detector.worklet.js';
 
 import type {
@@ -45,6 +46,8 @@ function isValidAudioUri(uri?: string) {
 })
 export class VoicemailDrop extends RcModule {
   protected _audioContext?: AudioContext;
+  /** The agent detector's module, added to the audio context on first use. */
+  private _agentDetectorModule?: Promise<void>;
   protected _externalVoicemailFetcher:
     | (() => Promise<VoicemailMessage[]>)
     | null = null;
@@ -140,6 +143,23 @@ export class VoicemailDrop extends RcModule {
       id: messageId,
       label,
     }));
+  }
+
+  /**
+   * Cloud messages a RingCX call can drop: Embeddable hears the greeting end
+   * and transfers to the announcement extension, so the target must name one.
+   */
+  @computed((that: VoicemailDrop) => [
+    that._voicemailDropAgent.targets,
+    that.agentDropItems,
+  ])
+  get cxAgentDropItems(): VoicemailDropItem[] {
+    return this.agentDropItems.filter(({ id }) =>
+      this._voicemailDropAgent.targets.some(
+        ({ messageId, announcementExtensionNumber }) =>
+          messageId === id && Boolean(announcementExtensionNumber),
+      ),
+    );
   }
 
   /** Every message a call can drop: cloud messages first, then local. */
@@ -375,6 +395,65 @@ export class VoicemailDrop extends RcModule {
     }
   }
 
+  /** The audio context with the agent service's detector loaded. */
+  async prepareGreetingEndDetection(): Promise<AudioContext> {
+    const audioContext = await this.initAudioContext();
+    this._agentDetectorModule ??= audioContext.audioWorklet
+      .addModule(voicemailAgentGreetingEndDetectorWorklet)
+      .catch((error: unknown) => {
+        // Not kept, so the next drop tries again.
+        this._agentDetectorModule = undefined;
+        throw error;
+      });
+    await this._agentDetectorModule;
+    return audioContext;
+  }
+
+  /**
+   * Waits for the greeting to end and plays nothing: the caller transfers the
+   * call on `greetingEnded`. The call always stays up. The microphone stays
+   * silent after `greetingEnded` and comes back on every other outcome.
+   */
+  async detectGreetingEnd({
+    webphoneSession,
+    audioContext,
+    updateStatus,
+    signal,
+  }: {
+    webphoneSession: VoicemailDropMediaHandle;
+    audioContext: AudioContext;
+    updateStatus: (status: string) => void;
+    signal?: AbortSignal;
+  }): Promise<void> {
+    const ended = await this._waitVoicemailGreetingEnd({
+      webphoneSession,
+      audioContext,
+      endCall: async () => undefined,
+      signal,
+      detector: {
+        name: 'voicemail-agent-greeting-end-detector',
+        processorOptions: {
+          noBeepSilenceMs: this.noBeepSilenceDuration * 1000,
+        },
+      },
+    }).catch((error: unknown) => {
+      // The microphone must come back even when the detector cannot run.
+      console.error('Failed to listen for the greeting end:', error);
+      return false;
+    });
+    if (ended && !signal?.aborted) {
+      updateStatus(voicemailDropStatus.greetingEnded);
+      return;
+    }
+    webphoneSession.restoreSessionAudio?.();
+    if (signal?.aborted) {
+      updateStatus(voicemailDropStatus.cancelled);
+      return;
+    }
+    updateStatus(voicemailDropStatus.greetingDetectionFailed);
+    this._trackVoicemailDropFailed('greetingDetectionFailed');
+  }
+
   @track(embeddableTrackEvents.voicemailDropCompleted)
   private _trackVoicemailDropCompleted(): void {}
 
@@ -389,11 +468,16 @@ export class VoicemailDrop extends RcModule {
     audioContext,
     endCall,
     signal,
+    detector = {
+      name: 'voicemail-greeting-end-detector',
+      processorOptions: { noBeepSilenceDuration: this.noBeepSilenceDuration },
+    },
   }: {
     webphoneSession: VoicemailDropMediaHandle;
     audioContext: AudioContext;
     endCall: () => Promise<unknown>;
     signal?: AbortSignal;
+    detector?: { name: string; processorOptions: Record<string, unknown> };
   }) {
     if (signal?.aborted) {
       return false;
@@ -412,15 +496,9 @@ export class VoicemailDrop extends RcModule {
     // disables the outbound senders, never the inbound track the detector reads.
     const mediaStream = new MediaStream([outputTrack]);
     const mediaStreamSource = audioContext.createMediaStreamSource(mediaStream);
-    const processorNode = new AudioWorkletNode(
-      audioContext,
-      'voicemail-greeting-end-detector',
-      {
-        processorOptions: {
-          noBeepSilenceDuration: this.noBeepSilenceDuration,
-        },
-      },
-    );
+    const processorNode = new AudioWorkletNode(audioContext, detector.name, {
+      processorOptions: detector.processorOptions,
+    });
     // Chrome only delivers samples from a *remote* track into Web Audio while
     // that track is also attached to a media element. `stopSessionAudio()`
     // detaches the call's audio element, so without re-attaching here the

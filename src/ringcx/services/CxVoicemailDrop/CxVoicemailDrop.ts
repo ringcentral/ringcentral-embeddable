@@ -47,9 +47,11 @@ const buildRingExDestination = (
  * the drop: it hangs up the CX call when the message ends, and puts the voice
  * channel back when the CX call ends (`plans/cx-voicemail-drop`).
  *
- * A cloud message from the Voicemail Drop Agent service is dropped instead by
- * a cold transfer of the CX call to the message's RingEX extension: the agent
- * is off the call at once (`plans/voicemail-drop-agent`, RingCX calls).
+ * A cloud message from the Voicemail Drop Agent service waits for the greeting
+ * on that session too, but plays nothing from it: once the greeting ends, the
+ * CX call is cold-transferred to the RingEX announcement extension that plays
+ * the message, and the agent is free (`plans/voicemail-drop-agent`, RingCX
+ * calls).
  */
 @injectable({
   name: 'CxVoicemailDrop',
@@ -64,6 +66,9 @@ class CxVoicemailDrop extends RcModule {
    * CX call ends so the voice channel can be put back then.
    */
   private _droppedCalls = new Map<string, string>();
+
+  /** Server only: where each CX call goes once its greeting has ended. */
+  private _agentDropDestinations = new Map<string, string>();
 
   constructor(
     private cxClient: CxClient,
@@ -85,9 +90,8 @@ class CxVoicemailDrop extends RcModule {
     this._host?.setVoicemailDropHandler((cxCallId, messageId) =>
       this.dropVoicemail(cxCallId, messageId),
     );
-    this._host?.setVoicemailDropAgentTransferHandler(
-      (cxCallId, extensionNumber) =>
-        this.transferToAgent(cxCallId, extensionNumber),
+    this._host?.setVoicemailDropAgentHandler((cxCallId, extensionNumber) =>
+      this.dropAgentMessage(cxCallId, extensionNumber),
     );
     // Call events only fire where the CX SDK runs, the server.
     this.cxPresence.onCallEnded((call) => {
@@ -177,32 +181,55 @@ class CxVoicemailDrop extends RcModule {
   }
 
   /**
-   * Cold-transfers the CX call to a cloud message's RingEX extension. The host
-   * has checked the message and the service's readiness just before. RingCX
-   * then ends the agent's leg, and the agent dispositions the call as after
-   * any cold transfer.
-   *
-   * Runs on the server, where the CX SDK runs.
-   * @returns whether RingCX accepted the transfer
+   * Drops a cloud message, then opens the disposition as {@link dropVoicemail}
+   * does.
+   * @returns whether the wait for the greeting started
    */
-  @delegate('server')
-  async transferToAgent(
+  async dropAgentMessage(
     cxCallId: string,
     extensionNumber: string,
   ): Promise<boolean> {
+    const started = await this.startAgentDrop(cxCallId, extensionNumber);
+    if (started) {
+      this._showDispositionInSidePanel(cxCallId);
+    }
+    return started;
+  }
+
+  /**
+   * Waits for the greeting to end on the voice channel. The call is
+   * transferred only then: the announcement plays as soon as it answers.
+   */
+  @delegate('server')
+  async startAgentDrop(
+    cxCallId: string,
+    extensionNumber: string,
+  ): Promise<boolean> {
+    const offhookSessionId = this.webphone.cxOffhookSessionId;
     const mainNumber = this._host?.ringExMainNumber;
-    if (!mainNumber || !this._isDroppableCall(cxCallId)) {
+    if (
+      !offhookSessionId ||
+      !mainNumber ||
+      !this._canDropAgent() ||
+      !this._isDroppableCall(cxCallId)
+    ) {
       return false;
     }
-    try {
-      await this.cxClient.coldTransferCall({
-        dialDest: buildRingExDestination(mainNumber, extensionNumber),
-      });
-      return true;
-    } catch (error) {
-      this.logger.warn('CX voicemail drop agent transfer failed', error);
-      return false;
+    // Recorded first: a wait that fails at once reports before it returns.
+    this._droppedCalls.set(cxCallId, offhookSessionId);
+    this._agentDropDestinations.set(
+      cxCallId,
+      buildRingExDestination(mainNumber, extensionNumber),
+    );
+    this._setDropStatus(cxCallId, voicemailDropStatus.waitingForGreetingEnd, {
+      now: Date.now(),
+    });
+    const started = await this.webphone.detectGreetingEnd(offhookSessionId);
+    if (!started) {
+      this._droppedCalls.delete(cxCallId);
+      this._endAgentDrop(cxCallId);
     }
+    return started;
   }
 
   /**
@@ -269,13 +296,15 @@ class CxVoicemailDrop extends RcModule {
   }
 
   /**
-   * Cloud messages need the service to list some, and the RingEX main number
-   * to address their extensions from RingCX. Any CX voice connection works:
-   * the transfer needs no local audio.
+   * Cloud messages need the service to list some, the RingEX main number to
+   * address their extensions from RingCX, and the voice channel to hear the
+   * greeting on.
    */
   private _canDropAgent(): boolean {
     return Boolean(
-      this._host?.hasVoicemailDropAgentTargets && this._host.ringExMainNumber,
+      this._host?.hasVoicemailDropAgentTargets &&
+        this._host.ringExMainNumber &&
+        this.webphone.cxOffhookSessionId,
     );
   }
 
@@ -300,6 +329,11 @@ class CxVoicemailDrop extends RcModule {
     if (!cxCallId) {
       return;
     }
+    const agentDestination = this._agentDropDestinations.get(cxCallId);
+    if (agentDestination) {
+      this._handleAgentDropStatus(cxCallId, agentDestination, status);
+      return;
+    }
     this._notifyHost(cxCallId, status);
     if (isVoicemailDropRunning(status)) {
       this._setDropStatus(cxCallId, status, { ...details, now: Date.now() });
@@ -319,6 +353,65 @@ class CxVoicemailDrop extends RcModule {
     // voice channel is already gone.
   }
 
+  /**
+   * A cloud drop never hangs up: without a greeting end the message is not
+   * dropped and the agent keeps the call (service rule VF4).
+   */
+  private _handleAgentDropStatus(
+    cxCallId: string,
+    destination: string,
+    status: string,
+  ) {
+    if (status === voicemailDropStatus.greetingEnded) {
+      this._setDropStatus(cxCallId, status);
+      void this._transferToAnnouncement(cxCallId, destination);
+      return;
+    }
+    this._notifyHost(cxCallId, status);
+    if (isVoicemailDropRunning(status)) {
+      this._setDropStatus(cxCallId, status, { now: Date.now() });
+      return;
+    }
+    this._endAgentDrop(cxCallId);
+    if (status === voicemailDropStatus.greetingDetectionFailed) {
+      this.toast.danger({ message: t('greetingNotDetectedOnCall') });
+    }
+  }
+
+  /**
+   * RingCX ends the agent's leg once it accepts the transfer, and the agent
+   * dispositions the call as after any cold transfer.
+   */
+  private async _transferToAnnouncement(cxCallId: string, dialDest: string) {
+    // The transfer acts on the current call, which must still be this one.
+    const call = this.cxPresence.callsMapping[cxCallId];
+    if (!call || call.endedCall) {
+      this._endAgentDrop(cxCallId);
+      return;
+    }
+    try {
+      await this.cxClient.coldTransferCall({ dialDest });
+      this.toast.success({ message: t('agentMessageDelivering') });
+      this._notifyHost(cxCallId, voicemailDropStatus.finished);
+    } catch (error) {
+      this.logger.warn('CX voicemail drop transfer failed', error);
+      this._notifyHost(cxCallId, voicemailDropStatus.terminated);
+      const offhookSessionId = this._droppedCalls.get(cxCallId);
+      // Without a session the call ended meanwhile, and there is nothing to
+      // give back to the agent.
+      if (offhookSessionId) {
+        this.toast.danger({ message: t('agentTransferFailed') });
+        void this.webphone.restoreCxVoiceChannel(offhookSessionId);
+      }
+    }
+    this._endAgentDrop(cxCallId);
+  }
+
+  private _endAgentDrop(cxCallId: string) {
+    this._agentDropDestinations.delete(cxCallId);
+    this._setDropStatus(cxCallId, null);
+  }
+
   private _handleCallEnded(cxCallId: string) {
     void this.closePicker(cxCallId);
     const offhookSessionId = this._droppedCalls.get(cxCallId);
@@ -326,11 +419,16 @@ class CxVoicemailDrop extends RcModule {
       return;
     }
     this._droppedCalls.delete(cxCallId);
-    if (this.getDropStatus(cxCallId)) {
-      // The customer hung up or the agent ended the call mid-drop.
-      this._notifyHost(cxCallId, voicemailDropStatus.cancelled);
+    const dropStatus = this.getDropStatus(cxCallId);
+    if (dropStatus) {
+      // The customer hung up or the agent ended the call mid-drop. A transfer
+      // under way ends the call too, and reports its own result.
+      if (dropStatus !== voicemailDropStatus.greetingEnded) {
+        this._notifyHost(cxCallId, voicemailDropStatus.cancelled);
+      }
       this._setDropStatus(cxCallId, null);
     }
+    this._agentDropDestinations.delete(cxCallId);
     // With a persistent offhook the same session carries the next CX call, so
     // whatever happened to the drop, the agent's microphone and speaker must
     // work again. A session that ended with the call has nothing to restore.

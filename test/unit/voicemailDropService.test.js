@@ -782,6 +782,129 @@ describe('VoicemailDrop service', () => {
   });
 });
 
+describe('greeting-end detection for RingCX cloud drops', () => {
+  const { cancelled, greetingDetectionFailed, greetingEnded } =
+    voicemailDropStatus;
+
+  function arm(sessionOptions) {
+    const { service } = createVoicemailDrop();
+    const processor = {
+      port: { onmessage: null },
+      connect: jest.fn(),
+      disconnect: jest.fn(),
+    };
+    global.MediaStream = jest.fn();
+    global.AudioWorkletNode = jest.fn(() => processor);
+    const webphoneSession = createSession(sessionOptions);
+    webphoneSession.restoreSessionAudio = jest.fn();
+    const controller = new AbortController();
+    const args = {
+      webphoneSession,
+      audioContext: createAudioContext(),
+      updateStatus: jest.fn(),
+      signal: controller.signal,
+    };
+    return { args, controller, processor, service };
+  }
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  test('reports the greeting end and keeps the microphone silent', async () => {
+    const { args, processor, service } = arm();
+    // The rep's own setting, in seconds.
+    service.noBeepSilenceDuration = 6;
+
+    const pending = service.detectGreetingEnd(args);
+    processor.port.onmessage({ data: 'greeting-ended' });
+    await pending;
+
+    expect(global.AudioWorkletNode).toHaveBeenCalledWith(
+      args.audioContext,
+      'voicemail-agent-greeting-end-detector',
+      { processorOptions: { noBeepSilenceMs: 6000 } },
+    );
+    expect(args.updateStatus.mock.calls).toEqual([[greetingEnded]]);
+    expect(args.webphoneSession.restoreSessionAudio).not.toHaveBeenCalled();
+    expect(args.webphoneSession.rtcSender.replaceTrack).not.toHaveBeenCalled();
+  });
+
+  test('VF4: gives the microphone back when no greeting end is found in 45 s', async () => {
+    jest.useFakeTimers();
+    const { args, service } = arm();
+
+    const pending = service.detectGreetingEnd(args);
+    jest.advanceTimersByTime(44999);
+    expect(args.updateStatus).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    await pending;
+
+    expect(args.webphoneSession.restoreSessionAudio).toHaveBeenCalledTimes(1);
+    expect(args.updateStatus.mock.calls).toEqual([[greetingDetectionFailed]]);
+  });
+
+  test('gives the microphone back when the agent takes over', async () => {
+    const { args, controller, service } = arm();
+
+    const pending = service.detectGreetingEnd(args);
+    controller.abort();
+    await pending;
+
+    expect(args.webphoneSession.restoreSessionAudio).toHaveBeenCalledTimes(1);
+    expect(args.updateStatus.mock.calls).toEqual([[cancelled]]);
+  });
+
+  test('gives the microphone back when the detector cannot run', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { args, service } = arm();
+    global.AudioWorkletNode = jest.fn(() => {
+      throw new Error('not registered');
+    });
+
+    await service.detectGreetingEnd(args);
+
+    expect(args.webphoneSession.restoreSessionAudio).toHaveBeenCalledTimes(1);
+    expect(args.updateStatus.mock.calls).toEqual([[greetingDetectionFailed]]);
+  });
+
+  test('loads the detector once, and again after a failed load', async () => {
+    const { args, service } = arm();
+    const { audioContext } = args;
+    jest.spyOn(service, 'initAudioContext').mockResolvedValue(audioContext);
+    audioContext.audioWorklet.addModule.mockRejectedValueOnce(new Error('x'));
+
+    await expect(service.prepareGreetingEndDetection()).rejects.toThrow('x');
+    await expect(service.prepareGreetingEndDetection()).resolves.toBe(
+      audioContext,
+    );
+    await service.prepareGreetingEndDetection();
+
+    expect(audioContext.audioWorklet.addModule).toHaveBeenCalledTimes(2);
+  });
+
+  test('offers RingCX calls only messages with an announcement extension', () => {
+    const { service } = createVoicemailDrop({
+      voicemailDropAgent: {
+        enabled: true,
+        targets: [
+          { messageId: 'a', label: 'A', extensionNumber: '1' },
+          {
+            messageId: 'b',
+            label: 'B',
+            extensionNumber: '2',
+            announcementExtensionNumber: '9002',
+          },
+        ],
+      },
+    });
+
+    expect(service.agentDropItems.map(({ id }) => id)).toEqual(['a', 'b']);
+    expect(service.cxAgentDropItems.map(({ id }) => id)).toEqual(['b']);
+  });
+});
+
 describe('isVoicemailDropRunning', () => {
   test.each([
     [voicemailDropStatus.waitingForGreetingEnd, true],

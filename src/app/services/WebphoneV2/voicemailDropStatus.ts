@@ -3,6 +3,8 @@ import { ObjectMap } from '@ringcentral-integration/core/lib/ObjectMap';
 export const voicemailDropStatus = ObjectMap.prefixKeys(
   [
     'waitingForGreetingEnd',
+    // Detection only: the caller now transfers the call to the message.
+    'greetingEnded',
     'greetingDetectionFailed',
     'sending',
     'finished',
@@ -15,6 +17,7 @@ export const voicemailDropStatus = ObjectMap.prefixKeys(
 
 export const VOICEMAIL_DROP_STATUS_MAP = {
   [voicemailDropStatus.waitingForGreetingEnd]: 'Waiting dropping',
+  [voicemailDropStatus.greetingEnded]: 'Dropping message',
   [voicemailDropStatus.sending]: 'Dropping message',
   [voicemailDropStatus.finished]: 'Message dropped',
   [voicemailDropStatus.terminated]: 'Dropping terminated',

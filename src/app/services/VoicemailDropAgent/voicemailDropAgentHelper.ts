@@ -26,8 +26,13 @@ export function parseMaxAgeMs(cacheControl: string | null): number {
 
 function toTarget(record: unknown): VoicemailDropAgentTarget | null {
   if (!record || typeof record !== 'object') return null;
-  const { messageId, label, durationSeconds, extensionNumber } =
-    record as Record<string, unknown>;
+  const {
+    messageId,
+    label,
+    durationSeconds,
+    extensionNumber,
+    announcementExtensionNumber,
+  } = record as Record<string, unknown>;
   if (typeof messageId !== 'string' || !messageId) return null;
   if (typeof label !== 'string' || !label) return null;
   // The number goes into a SIP transfer: accept digits only.
@@ -43,6 +48,10 @@ function toTarget(record: unknown): VoicemailDropAgentTarget | null {
     extensionNumber,
     ...(typeof durationSeconds === 'number' && durationSeconds >= 0
       ? { durationSeconds }
+      : {}),
+    ...(typeof announcementExtensionNumber === 'string' &&
+    EXTENSION_NUMBER_PATTERN.test(announcementExtensionNumber)
+      ? { announcementExtensionNumber }
       : {}),
   };
 }

@@ -1175,12 +1175,12 @@ export const getAppConfig = <T extends typeof createSharedApp>({
             adapter.dismissExCallUiForCxCall();
           },
           // Local messages; cloud messages are reported separately because
-          // a CX call drops them by a cold transfer instead.
+          // a CX call drops them by a cold transfer after the greeting.
           get hasVoicemailDropPermission() {
             return voicemailDrop.hasLocalVoicemailDropPermission;
           },
           get hasVoicemailDropAgentTargets() {
-            return voicemailDrop.agentDropItems.length > 0;
+            return voicemailDrop.cxAgentDropItems.length > 0;
           },
           get ringExMainNumber() {
             return accountInfo.mainCompanyNumber || null;
@@ -1192,8 +1192,8 @@ export const getAppConfig = <T extends typeof createSharedApp>({
           setVoicemailDropHandler: (handler) => {
             voicemailDropView.setCxDropHandler(handler);
           },
-          setVoicemailDropAgentTransferHandler: (handler) => {
-            voicemailDropView.setCxAgentTransferHandler(handler);
+          setVoicemailDropAgentHandler: (handler) => {
+            voicemailDropView.setCxAgentDropHandler(handler);
           },
         }),
         deps: [
