@@ -65,14 +65,16 @@ function Avatar({ alt, children, src }) {
   );
 }
 
-function Badge({ children, color, type }) {
+function Badge({ children, color, count, "data-sign": dataSign, type }) {
   return React.createElement(
     "span",
     {
       "data-badge-color": color,
       "data-badge-type": type,
+      "data-sign": dataSign,
     },
-    children
+    children,
+    count || null
   );
 }
 

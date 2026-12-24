@@ -473,6 +473,15 @@ export class MonitoredExtensions extends DataFetcherConsumer<MonitoredExtensionD
     ).length;
   }
 
+  /**
+   * How many park locations, pickup groups and call queues have calls waiting,
+   * for the HUD badges. Presence is persisted, so a user who lost the HUD
+   * permission must not see a stale count.
+   */
+  get waitingCallsCount(): number {
+    return this.hasPermission ? this.activeExtensionLength : 0;
+  }
+
   get hasPermission() {
     return this._embeddableAppFeatures.hasHUDPermission && this.enabled;
   }

@@ -277,6 +277,10 @@ export class CallHUDView extends RcViewModule {
     this.extensionAddFilter = '';
   }
 
+  get waitingCallsCount(): number {
+    return this._monitoredExtensions.waitingCallsCount;
+  }
+
   /**
    * Runs on the server port, which owns the side widget tabs; a tab change
    * made only on a client is replaced by the server's next tab update.

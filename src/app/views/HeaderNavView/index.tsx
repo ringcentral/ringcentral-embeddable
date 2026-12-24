@@ -183,6 +183,24 @@ export class HeaderNavViewSpring extends HeaderNavViewSpringBase {
     };
   }
 
+  /**
+   * Adds the calls waiting in the HUD, which opens from the Phone page, to the
+   * missed calls and unread voicemails.
+   */
+  @computed
+  override get dialTab(): NavButtonProps {
+    const tab = super.dialTab;
+    const waitingCallsCount =
+      this._headerNavViewOptions?.getHUDWaitingCallsCount?.() ?? 0;
+    return {
+      ...tab,
+      BadgeProps: {
+        ...tab.BadgeProps,
+        count: Number(tab.BadgeProps?.count ?? 0) + waitingCallsCount,
+      },
+    };
+  }
+
   @computed
   get videoTab(): NavButtonProps {
     return {

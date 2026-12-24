@@ -1255,12 +1255,14 @@ export const getAppConfig = <T extends typeof createSharedApp>({
         provide: 'HeaderNavViewOptions',
         useFactory: (
           teamMessagingChats: TeamMessagingChats,
+          monitoredExtensions: MonitoredExtensions,
         ): EmbeddableHeaderNavViewOptions => ({
           enableVideoTab: true,
           // A function, so the tab bar does not wait on the chat list.
           getChatUnreadCount: () => teamMessagingChats.totalUnreadCount,
+          getHUDWaitingCallsCount: () => monitoredExtensions.waitingCallsCount,
         }),
-        deps: [TeamMessagingChats],
+        deps: [TeamMessagingChats, MonitoredExtensions],
       },
       {
         provide: 'HeaderViewOptions',
