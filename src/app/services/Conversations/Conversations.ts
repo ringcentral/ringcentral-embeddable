@@ -12,16 +12,20 @@ import { ContactMatcher } from '@ringcentral-integration/micro-contacts/src/app/
 import { Toast } from '@ringcentral-integration/micro-core/src/app/services';
 import {
   type Attachment,
+  buildConversationId,
   ConversationLogger,
   Conversations as BaseConversations,
   type ConversationsOptions,
   conversationsStatus,
+  getUniqueNumbers,
   MessageSender,
   MessageStore,
+  type ReadStatusFilter,
   SmsOptOut,
 } from '@ringcentral-integration/micro-message/src/app/services';
 import {
   action,
+  computed,
   delegate,
   injectable,
   optional,
@@ -29,12 +33,31 @@ import {
   watch,
 } from '@ringcentral-integration/next-core';
 
+import {
+  getSharedVoicemailOwner,
+  type MessageStore as EmbeddableMessageStore,
+} from '../MessageStore';
 import { SmsTypingTimeTracker } from '../SmsTypingTimeTracker';
 
 /**
  * A conversations list tab that pages older items on its own.
  */
 export type ConversationTab = 'Text' | 'VoiceMail' | 'Fax';
+
+/**
+ * Filter of a conversations list tab. `Shared` keeps the voicemails of shared
+ * boxes, and only applies to the voicemail tab.
+ */
+export type ConversationFilter = ReadStatusFilter | 'Shared';
+
+type FilteredConversations =
+  BaseConversations['typeFilteredConversationsMap'][number];
+
+type ConversationsInfo = BaseConversations['allConversationsInfo'];
+
+type OlderConversationsParams = ListMessagesParameters & {
+  owner?: 'Any' | 'Shared';
+};
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
@@ -100,8 +123,8 @@ export class Conversations extends BaseConversations {
   }
 
   /**
-   * Keyed by `${tab}-${readStatus}`; `false` once the server has no older
-   * conversations for that tab and read filter.
+   * Keyed by `${tab}-${filter}`; `false` once the server has no older
+   * conversations for that tab and filter.
    */
   private _olderConversationsExisted: Record<string, boolean> = {};
 
@@ -146,6 +169,93 @@ export class Conversations extends BaseConversations {
     this.olderConversationsLoading = {};
   }
 
+  @state
+  isSharedVoicemailFiltered = false;
+
+  @action
+  private _setIsSharedVoicemailFiltered(isFiltered: boolean): void {
+    this.isSharedVoicemailFiltered = isFiltered;
+  }
+
+  private get _embeddableMessageStore(): EmbeddableMessageStore {
+    return this._messageStore as EmbeddableMessageStore;
+  }
+
+  /**
+   * Same as the base getter, which logs an error on every refresh for each
+   * message without a sender, such as a voicemail from a blocked caller id.
+   * Those have no numbers to be looked up by, so only the lookup skips them.
+   */
+  @computed((that: Conversations) => [that.allConversations])
+  override get allConversationsInfo(): ConversationsInfo {
+    const map: ConversationsInfo['map'] = new Map();
+    const uniqueConversationMap: ConversationsInfo['uniqueConversationMap'] =
+      new Map();
+    this.allConversations.forEach((conversation) => {
+      map.set(conversation.conversationId, conversation);
+      if (!conversation.from) {
+        return;
+      }
+      try {
+        const uniqueConversationId = buildConversationId(
+          conversation.to?.map(({ phoneNumber }) => phoneNumber!) ?? [],
+          conversation.from.phoneNumber!,
+        );
+        uniqueConversationMap.set(uniqueConversationId, conversation);
+      } catch (error) {
+        // One malformed message must not break the whole list.
+        this.logger.error('buildConversationId error', error);
+      }
+    });
+    return {
+      map,
+      uniqueNumbers: getUniqueNumbers(this.allConversations),
+      uniqueConversationMap,
+    };
+  }
+
+  /** Whether the voicemail tab offers the `Shared` filter. */
+  get hasSharedVoicemailAccess(): boolean {
+    return Boolean(this._embeddableMessageStore.hasSharedVoicemailAccess);
+  }
+
+  @computed((that: Conversations) => [that.typeFilteredConversationsMap])
+  get sharedVoicemailConversations(): FilteredConversations {
+    return this.typeFilteredConversationsMap[messageTypes.voiceMail].filter(
+      (conversation) => Boolean(getSharedVoicemailOwner(conversation)),
+    );
+  }
+
+  /** Returns the filter in effect on the given tab. */
+  getConversationFilter(tab: ConversationTab): ConversationFilter {
+    return tab === messageTypes.voiceMail &&
+      this.isSharedVoicemailFiltered &&
+      this.hasSharedVoicemailAccess
+      ? 'Shared'
+      : this.readStatusFilterMap[tab];
+  }
+
+  /** Returns the conversations of the given tab under its filter. */
+  getFilteredConversations(tab: ConversationTab): FilteredConversations {
+    return this.getConversationFilter(tab) === 'Shared'
+      ? this.sharedVoicemailConversations
+      : this.typeFilteredConversationsMap[tab];
+  }
+
+  @delegate('server')
+  async updateConversationFilter(
+    tab: ConversationTab,
+    filter: ConversationFilter,
+  ): Promise<void> {
+    if (tab === messageTypes.voiceMail) {
+      this._setIsSharedVoicemailFiltered(filter === 'Shared');
+    }
+    await this.updateReadStatusFilterMap(
+      filter === 'Shared' ? 'All' : filter,
+      tab,
+    );
+  }
+
   override onInitOnce(): void {
     super.onInitOnce();
     // The base module drops the fetched older conversations when the message
@@ -166,11 +276,12 @@ export class Conversations extends BaseConversations {
     this._resetOlderConversationsPaging();
     this._olderMessagesFailedAt = {};
     this._resetOlderConversationsLoading();
+    this._setIsSharedVoicemailFiltered(false);
   }
 
   /**
    * Loads the page of conversations older than the earliest one shown in the
-   * given tab, under the tab's read status filter.
+   * given tab, under the tab's filter.
    *
    * The Spring tabs never set `typeFilter`, so the base `loadNextPage` would
    * page across every message type at once.
@@ -192,8 +303,7 @@ export class Conversations extends BaseConversations {
     if (this.olderConversationsLoading[tab]) {
       return;
     }
-    const readStatus = this.readStatusFilterMap[tab];
-    const pagingKey = `${tab}-${readStatus}`;
+    const pagingKey = `${tab}-${this.getConversationFilter(tab)}`;
     if (this._olderConversationsExisted[pagingKey] === false) {
       return;
     }
@@ -296,16 +406,21 @@ export class Conversations extends BaseConversations {
   private _getOlderConversationsParams(
     tab: ConversationTab,
     pagingKey: string,
-  ): ListMessagesParameters {
+  ): OlderConversationsParams {
     const earliestTime = getEarliestCreationTime(
-      this.typeFilteredConversationsMap[tab],
+      this.getFilteredConversations(tab) as { creationTime?: string | number }[],
       this._olderConversationsCursor[pagingKey] ?? Date.now(),
     );
     let dateFrom = Date.now() - this._daySpan * DAY_IN_MS;
     if (earliestTime < dateFrom) {
       dateFrom = earliestTime - DAY_IN_MS;
     }
-    const readStatus = this.readStatusFilterMap[tab];
+    const filter = this.getConversationFilter(tab);
+    const readStatus = filter === 'Shared' ? 'All' : filter;
+    // The message store returns personal messages only by default.
+    const hasSharedVoicemails =
+      tab === messageTypes.voiceMail &&
+      this._embeddableMessageStore.hasSharedVoicemailPermission;
     return {
       distinctConversations: true,
       perPage: this._perPage,
@@ -316,6 +431,9 @@ export class Conversations extends BaseConversations {
           ? [messageTypes.sms, messageTypes.pager]
           : [tab],
       ...(readStatus === 'All' ? {} : { readStatus: [readStatus] }),
+      ...(hasSharedVoicemails
+        ? { owner: filter === 'Shared' ? 'Shared' : 'Any' }
+        : {}),
     };
   }
 

@@ -263,9 +263,9 @@ hide:
       </div>
       <div class="rcb-toggle-row">
         <span class="rcb-toggle-label">
-          Shared queue SMS
-          <i class="rcb-help" data-tip="Allows receiving SMS sent to call queue numbers. Requires v2.3.0+.">?</i>
-          <small>Receive call queue messages (v2.3.0+)</small>
+          Shared messages
+          <i class="rcb-help" data-tip="Allows receiving SMS sent to call queue numbers (v2.3.0+) and voicemails of shared voicemail boxes (v3.0.1+).">?</i>
+          <small>Call queue SMS (v2.3.0+), shared voicemail (v3.0.1+)</small>
         </span>
         <button class="rcb-toggle off" data-on-param="enableSharedMessages" data-on-val="1" onclick="rcbToggle(this)"></button>
       </div>

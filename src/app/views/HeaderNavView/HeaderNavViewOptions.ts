@@ -7,4 +7,6 @@ export interface EmbeddableHeaderNavViewOptions
    * only when this is set and team messaging is enabled.
    */
   getChatUnreadCount?: () => number;
+  /** HUD extensions with waiting calls, added to the Phone tab badge. */
+  getHUDWaitingCallsCount?: () => number;
 }

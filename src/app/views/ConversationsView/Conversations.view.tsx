@@ -41,6 +41,7 @@ import {
   inject,
   injectable,
   optional,
+  portal,
   PortManager,
   RouterPlugin,
   type UIFunctions,
@@ -54,7 +55,10 @@ import { LogStatusMessage } from '../../components/LogStatusMessage';
 import { useConversationDisplayNameWithMatches } from '../../components/MatchedContactsTag';
 import { embeddableTrackEvents } from '../../services/Analytics/embeddableTrackEvents';
 import type { AppFeatures as EmbeddableAppFeatures } from '../../services/AppFeatures';
-import type { Conversations as AppConversations } from '../../services/Conversations';
+import type {
+  Conversations as AppConversations,
+  ConversationFilter,
+} from '../../services/Conversations';
 import {
   type ContactMatcher,
   refreshContactMatch,
@@ -64,6 +68,7 @@ import {
   getLoggedContact,
   type MatchedContactSelection,
 } from '../../services/MatchedContactSelection';
+import { getSharedVoicemailOwner } from '../../services/MessageStore';
 import { ThirdParty } from '../../services/ThirdParty';
 
 import {
@@ -73,10 +78,17 @@ import {
   logConversationManually,
 } from './ConversationLogAction';
 import { ConversationsPage } from './ConversationsPage';
-import i18n from './i18n';
+import i18n, { t as translate } from './i18n';
 
 type ConversationsUIFunctions = UIFunctions<ConversationsPanelSpringProps> & {
   onRefreshContact?: (phoneNumber: string) => Promise<void>;
+  onFilterChange: (filter: ConversationFilter) => void;
+};
+
+type ConversationsUIProps = UIProps<ConversationsPanelSpringProps> & {
+  /** The filter in effect; `readStatusFilter` can't express `Shared`. */
+  conversationFilter: ConversationFilter;
+  hasSharedFilter: boolean;
 };
 
 type ItemConversation = Parameters<
@@ -156,6 +168,26 @@ function handOffSelectionToOutboundCall(
   name: 'ConversationsView',
 })
 export class ConversationsView extends ConversationsViewSpringBase {
+  /** Unlike a personal voicemail, deleting a shared one affects others. */
+  @portal
+  private _deleteSharedVoicemailModal = this._modalView.create<{
+    conversationId: string;
+  }>({
+    props: ({ conversationId }) => ({
+      variant: 'confirm',
+      loadingMode: 'button',
+      header: translate('deleteVoicemail'),
+      content: translate('deleteSharedVoicemail'),
+      confirmButtonText: translate('delete'),
+      disableBackdropClick: false,
+      // The action menu that had the focus is already hidden.
+      disableRestoreFocus: true,
+      confirmButtonProps: { color: 'danger' },
+      onConfirm: () => this._conversations.deleteConversation(conversationId),
+      'data-sign': 'deleteSharedVoicemailModal',
+    }),
+  });
+
   constructor(
     modalView: ModalView,
     locale: Locale,
@@ -334,6 +366,19 @@ export class ConversationsView extends ConversationsViewSpringBase {
           });
           return;
         }
+        const { conversationId } = conversation as {
+          conversationId?: string;
+        };
+        if (
+          actionType === 'delete' &&
+          conversationId &&
+          getSharedVoicemailOwner(conversation)
+        ) {
+          this._modalView.open(this._deleteSharedVoicemailModal, {
+            conversationId,
+          });
+          return;
+        }
         await baseHandler(actionType, data);
       };
     };
@@ -407,6 +452,12 @@ export class ConversationsView extends ConversationsViewSpringBase {
       onRefreshContact: this._appContactMatcher
         ? this._refreshContact
         : undefined,
+      onFilterChange: (filter) => {
+        void this._appConversations.updateConversationFilter(
+          props.typeFilter,
+          filter,
+        );
+      },
       onEndReached: () => {
         void this._appConversations.fetchOlderConversations(props.typeFilter);
       },
@@ -416,10 +467,21 @@ export class ConversationsView extends ConversationsViewSpringBase {
 
   override getUIProps(
     props: ConversationsViewSpringProps,
-  ): UIProps<ConversationsPanelSpringProps> {
+  ): ConversationsUIProps {
     const uiProps = super.getUIProps(props);
+    const conversationFilter = this._appConversations.getConversationFilter(
+      props.typeFilter,
+    );
     return {
       ...uiProps,
+      conversationFilter,
+      conversations: this._appConversations.getFilteredConversations(
+        props.typeFilter,
+      ),
+      hasSharedFilter:
+        props.typeFilter === messageTypes.voiceMail &&
+        this._appConversations.hasSharedVoicemailAccess,
+      lastPosition: this.lastPosition[`${props.typeFilter}-${conversationFilter}`],
       loadingNextPage: Boolean(
         this._appConversations.olderConversationsLoading[props.typeFilter],
       ),

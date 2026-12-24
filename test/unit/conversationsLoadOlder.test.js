@@ -138,6 +138,38 @@ describe('Conversations older conversation paging', () => {
     );
   });
 
+  test.each([
+    ['personal and shared voicemails', false, 'Any', '1'],
+    ['shared voicemails only with the Shared filter', true, 'Shared', '2'],
+  ])('loads older %s', async (_, isShared, owner, oldestId) => {
+    const { conversations, list } = createConversations();
+    conversations._messageStore = {
+      hasSharedVoicemailAccess: true,
+      hasSharedVoicemailPermission: true,
+    };
+    const voicemails = [
+      { ...record('2', 1), type: 'VoiceMail', owner: { extensionId: '9' } },
+      { ...record('1', 5), type: 'VoiceMail' },
+    ];
+    conversations.typeFilteredConversationsMap.VoiceMail = voicemails;
+    conversations.isSharedVoicemailFiltered = isShared;
+
+    await conversations.fetchOlderConversations('VoiceMail');
+
+    const oldest = voicemails.find(({ id }) => id === oldestId);
+    expect(list).toHaveBeenCalledWith({
+      distinctConversations: true,
+      perPage: 2,
+      dateFrom: iso(NOW - 90 * DAY),
+      dateTo: oldest.creationTime,
+      messageType: ['VoiceMail'],
+      owner,
+    });
+
+    await conversations.fetchOlderConversations('Fax');
+    expect(list.mock.calls[1][0]).not.toHaveProperty('owner');
+  });
+
   test('looks one day back once the listed conversations pass the day span', async () => {
     const { conversations, list } = createConversations();
     conversations.typeFilteredConversationsMap.VoiceMail = [record('1', 100)];
@@ -418,5 +450,62 @@ describe('Conversations older message paging', () => {
     await conversations.fetchOlderMessages();
 
     expect(list).not.toHaveBeenCalled();
+  });
+});
+
+describe('Conversations shared voicemail filter', () => {
+  const shared = { id: 1, type: 'VoiceMail', owner: { extensionId: '9' } };
+  const personal = { id: 2, type: 'VoiceMail' };
+
+  function createWithSharedVoicemail() {
+    const { conversations } = createConversations();
+    conversations._messageStore = { hasSharedVoicemailAccess: true };
+    conversations.typeFilteredConversationsMap.VoiceMail = [shared, personal];
+    conversations.updateReadStatusFilterMap = jest.fn(async (status, tab) => {
+      conversations.readStatusFilterMap[tab] = status;
+    });
+    return conversations;
+  }
+
+  test('lists shared voicemails only while Shared is selected', async () => {
+    const conversations = createWithSharedVoicemail();
+    expect(conversations.getFilteredConversations('VoiceMail')).toEqual([
+      shared,
+      personal,
+    ]);
+
+    conversations.readStatusFilterMap.VoiceMail = 'Unread';
+    await conversations.updateConversationFilter('VoiceMail', 'Shared');
+
+    // Shared shows read voicemails too.
+    expect(conversations.readStatusFilterMap.VoiceMail).toBe('All');
+    expect(conversations.getConversationFilter('VoiceMail')).toBe('Shared');
+    expect(conversations.getConversationFilter('Text')).toBe('All');
+    expect(conversations.getFilteredConversations('VoiceMail')).toEqual([
+      shared,
+    ]);
+
+    await conversations.updateConversationFilter('VoiceMail', 'Unread');
+    expect(conversations.getConversationFilter('VoiceMail')).toBe('Unread');
+  });
+
+  test('keeps the voicemail filter when another tab changes its own', async () => {
+    const conversations = createWithSharedVoicemail();
+    await conversations.updateConversationFilter('VoiceMail', 'Shared');
+
+    await conversations.updateConversationFilter('Text', 'Unread');
+
+    expect(conversations.getConversationFilter('VoiceMail')).toBe('Shared');
+  });
+
+  test('falls back to All without shared voicemails, and clears on reset', async () => {
+    const conversations = createWithSharedVoicemail();
+    await conversations.updateConversationFilter('VoiceMail', 'Shared');
+
+    conversations._messageStore.hasSharedVoicemailAccess = false;
+    expect(conversations.getConversationFilter('VoiceMail')).toBe('All');
+
+    conversations.onReset();
+    expect(conversations.isSharedVoicemailFiltered).toBe(false);
   });
 });

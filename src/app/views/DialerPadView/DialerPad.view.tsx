@@ -29,7 +29,7 @@ import {
   useConnector,
 } from '@ringcentral-integration/next-core';
 import { CollapseLeftMd, CollapseRightMd, Hudmd } from '@ringcentral/spring-icon';
-import { IconButton } from '@ringcentral/spring-ui';
+import { Badge, IconButton } from '@ringcentral/spring-ui';
 import React from 'react';
 
 import { embeddableTrackEvents } from '../../services/Analytics/embeddableTrackEvents';
@@ -108,19 +108,32 @@ export class DialerPadView extends DialerPadViewBase {
       () => (this._appFeatures as any).hasHUDPermission,
     );
     const showCallHUD = useConnector(() => this._callHUDView.showCallHUD);
+    const waitingCallsCount = useConnector(
+      () => this._callHUDView.waitingCallsCount,
+    );
 
     return (
       <AppHeaderNav title={t('phone')}>
         {hasHUDPermission && (
-          <IconButton
-            variant="icon"
-            color={showCallHUD ? 'primary' : 'secondary'}
-            size="medium"
-            symbol={Hudmd}
-            data-sign="toggleCallHUD"
-            TooltipProps={{ title: t('callHUD') }}
-            onClick={this.toggleCallHUD}
-          />
+          <Badge
+            count={waitingCallsCount}
+            max={99}
+            color="danger"
+            overlap="circular"
+            // Covers part of the button, so clicks have to pass through.
+            classes={{ content: 'pointer-events-none' }}
+            data-sign="callHUDBadge"
+          >
+            <IconButton
+              variant="icon"
+              color={showCallHUD ? 'primary' : 'secondary'}
+              size="medium"
+              symbol={Hudmd}
+              data-sign="toggleCallHUD"
+              TooltipProps={{ title: t('callHUD') }}
+              onClick={this.toggleCallHUD}
+            />
+          </Badge>
         )}
         {/*
           Like the legacy side drawer toggle, only shown with `enableSideWidget`,

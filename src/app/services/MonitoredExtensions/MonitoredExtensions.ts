@@ -1,5 +1,6 @@
 import { batchGetApi } from '@ringcentral-integration/commons/lib/batchApiHelper';
 import {
+  AppFeatures,
   Auth,
   Client,
   DataFetcher,
@@ -25,7 +26,6 @@ import {
 } from '@ringcentral-integration/next-core';
 import type { Unsubscribe } from 'redux';
 
-import { AppFeatures } from '@ringcentral-integration/micro-auth/src/app/services/AppFeatures';
 import type { AppFeatures as EmbeddableAppFeatures } from '../AppFeatures';
 
 import { t } from './i18n';
@@ -471,6 +471,15 @@ export class MonitoredExtensions extends DataFetcherConsumer<MonitoredExtensionD
         extension.extension.type !== 'User' &&
         (extension.presence?.activeCalls?.length ?? 0) > 0,
     ).length;
+  }
+
+  /**
+   * How many park locations, pickup groups and call queues have calls waiting,
+   * for the HUD badges. Presence is persisted, so a user who lost the HUD
+   * permission must not see a stale count.
+   */
+  get waitingCallsCount(): number {
+    return this.hasPermission ? this.activeExtensionLength : 0;
   }
 
   get hasPermission() {

@@ -135,13 +135,14 @@ const ERROR_HANDLER_INDEXES: Readonly<Record<string, number>> = {
  *
  * `Adapter._executePickCall` and `CallHUDView` both hand over a raw
  * `PresenceActiveCall`, whose parties are flat strings and whose `sipData` is
- * optional. The runtime wants nested party objects.
+ * optional. The runtime wants nested party objects. A queued call the host picks
+ * by party id may come without its numbers.
  */
 export interface WebphoneLegacyPickupCall {
   direction: string;
-  from: string;
+  from?: string;
   fromName?: string;
-  to: string;
+  to?: string;
   toName?: string;
   telephonySessionId: string;
   sipData?: { fromTag: string; toTag: string };

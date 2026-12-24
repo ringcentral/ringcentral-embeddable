@@ -7,7 +7,12 @@ jest.mock('@ringcentral-integration/micro-core/src/app/views', () => ({
     }
 
     get dialTab() {
-      return { title: 'Phone', to: '/dialer', active: false };
+      return {
+        title: 'Phone',
+        to: '/dialer',
+        active: false,
+        BadgeProps: { max: 99, count: 3 },
+      };
     }
 
     get textTab() {
@@ -74,6 +79,19 @@ function activeTabs(currentPath, mainColumnPath) {
     .tabs.filter(({ active }) => active)
     .map(({ to }) => to);
 }
+
+describe('Phone tab badge', () => {
+  test('adds the calls waiting in the HUD to the unread count', () => {
+    const view = createView('/messages');
+    view._headerNavViewOptions = { getHUDWaitingCallsCount: () => 2 };
+
+    expect(view.dialTab.BadgeProps).toEqual({ max: 99, count: 5 });
+  });
+
+  test('keeps the unread count without the HUD', () => {
+    expect(createView('/messages').dialTab.BadgeProps.count).toBe(3);
+  });
+});
 
 describe('header nav active state', () => {
   test.each([

@@ -110,6 +110,7 @@ module.exports = {
   ActivityMatcher: class ActivityMatcher {},
   Analytics,
   AppFeatures: class AppFeatures {},
+  DataFetcherConsumer: class DataFetcherConsumer {},
   Auth,
   Brand: class Brand {},
   CallLog: class CallLog {},

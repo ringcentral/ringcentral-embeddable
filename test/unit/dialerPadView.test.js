@@ -82,7 +82,12 @@ jest.mock('../../src/app/views/SideWidgetView', () => ({
 
 import { DialerPadView } from '../../src/app/views/DialerPadView/DialerPad.view';
 
-function createView({ enableSideWidget = true, expanded = false } = {}) {
+function createView({
+  enableSideWidget = true,
+  expanded = false,
+  hasHUDPermission = false,
+  waitingCallsCount = 0,
+} = {}) {
   const root = { expanded, setExpanded: jest.fn().mockResolvedValue(undefined) };
   const sideWidgetView = {
     enabled: enableSideWidget,
@@ -90,7 +95,7 @@ function createView({ enableSideWidget = true, expanded = false } = {}) {
   };
   const view = new DialerPadView(
     {},
-    { hasHUDPermission: false },
+    { hasHUDPermission },
     {},
     {},
     {},
@@ -98,7 +103,7 @@ function createView({ enableSideWidget = true, expanded = false } = {}) {
     {},
     {},
     root,
-    { showCallHUD: false },
+    { showCallHUD: false, waitingCallsCount },
     sideWidgetView,
   );
   return { view, root, sideWidgetView };
@@ -110,6 +115,24 @@ function renderExpandHeader(view) {
 }
 
 describe('DialerPadView', () => {
+  test('shows how many HUD extensions have waiting calls on the HUD button', () => {
+    renderExpandHeader(
+      createView({ hasHUDPermission: true, waitingCallsCount: 2 }).view,
+    );
+
+    const badge = document.querySelector('[data-sign="callHUDBadge"]');
+    expect(badge).toHaveTextContent('2');
+    expect(
+      badge.querySelector('[data-sign="toggleCallHUD"]'),
+    ).toBeInTheDocument();
+  });
+
+  test('shows no HUD badge without the HUD permission', () => {
+    renderExpandHeader(createView({ waitingCallsCount: 2 }).view);
+
+    expect(document.querySelector('[data-sign="callHUDBadge"]')).toBeNull();
+  });
+
   test('shows the side widget toggle when the side widget is enabled', () => {
     renderExpandHeader(createView({ enableSideWidget: true }).view);
 

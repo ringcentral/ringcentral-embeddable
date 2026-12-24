@@ -138,6 +138,7 @@ import { AccountContacts as AccountContactsV2 } from './services/AccountContacts
 import { CallAction as CallActionV2 } from './services/CallAction';
 import { DataFetcher as DataFetcherV2 } from './services/DataFetcher';
 import { ContactMatcher as ContactMatcherV2 } from './services/ContactMatcher';
+import { MessageStore as MessageStoreV2 } from './services/MessageStore';
 import { SmsOptOut as SmsOptOutV2 } from './services/SmsOptOut';
 import { MeetingView, MeetingInviteView } from './views/MeetingView';
 import { LogCallView } from './views/LogCallView';
@@ -677,7 +678,10 @@ export const getAppConfig = <T extends typeof createSharedApp>({
         provide: ModalView,
         useClass: ModalViewV2,
       },
-      MessageStore,
+      {
+        provide: MessageStore,
+        useClass: MessageStoreV2,
+      },
       {
         // Sync the same 90 days of messages as the legacy app; the default 7
         // days can leave a tab with only a few conversations to start from.
@@ -1251,12 +1255,14 @@ export const getAppConfig = <T extends typeof createSharedApp>({
         provide: 'HeaderNavViewOptions',
         useFactory: (
           teamMessagingChats: TeamMessagingChats,
+          monitoredExtensions: MonitoredExtensions,
         ): EmbeddableHeaderNavViewOptions => ({
           enableVideoTab: true,
           // A function, so the tab bar does not wait on the chat list.
           getChatUnreadCount: () => teamMessagingChats.totalUnreadCount,
+          getHUDWaitingCallsCount: () => monitoredExtensions.waitingCallsCount,
         }),
-        deps: [TeamMessagingChats],
+        deps: [TeamMessagingChats, MonitoredExtensions],
       },
       {
         provide: 'HeaderViewOptions',

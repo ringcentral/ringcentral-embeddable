@@ -23,7 +23,7 @@ import {
   useConnector,
 } from '@ringcentral-integration/next-core';
 import React, { FC, useMemo } from 'react';
-import { distinctUntilChanged } from 'rxjs';
+import { distinctUntilChanged, filter, take, takeUntil } from 'rxjs';
 
 import {
   ActiveCallControl,
@@ -145,6 +145,7 @@ export class CallView extends CallViewBase {
     );
     this._parkView = parkView;
     this._appCallAction = callAction;
+    this._appCallMonitor = callMonitor;
     this._appCallViewState = callViewState;
     this._appActiveCallsView = activeCallsView;
     this._appAddCallView = addCallView;
@@ -178,6 +179,7 @@ export class CallView extends CallViewBase {
 
   private readonly _parkView: ParkView;
   private readonly _appCallAction: CallAction;
+  private readonly _appCallMonitor: CallMonitor;
   private readonly _appCallViewState: CallViewState;
   private readonly _appActiveCallsView: ActiveCallsView;
   private readonly _appAddCallView: AddCallView;
@@ -251,9 +253,34 @@ export class CallView extends CallViewBase {
       this._appCallAction._updateCallMetaInfo(call.telephonySessionId!, {
         currentPath: isRingingCall(call) ? 'incoming' : 'controls',
       });
+      this.openOnceOnThisDevice(call.telephonySessionId!);
       return;
     }
+    this.openNewCall(call);
+  }
+
+  private openNewCall(call: Call): void {
     (CallViewBase.prototype as any)['processNewCall'].call(this, call);
+  }
+
+  /**
+   * Opens a call that looked like another device's once this device's web phone
+   * is on it. The server can report a call picked up here, such as a queue call
+   * from the HUD, before the web phone session has its telephony session id.
+   */
+  private openOnceOnThisDevice(telephonySessionId: string): void {
+    const ended$ = this._appCallMonitor
+      .addListener('CallEnded')
+      .pipe(filter((call) => call.telephonySessionId === telephonySessionId));
+    this._appCallAction
+      .fromCallAllInfo(telephonySessionId)
+      .pipe(
+        filter((info) => Boolean(info?.call?.webphoneSession)),
+        take(1),
+        takeUntil(ended$),
+        takeUntilAppDestroy,
+      )
+      .subscribe((info) => this.openNewCall(info!.call!));
   }
 
   override component() {

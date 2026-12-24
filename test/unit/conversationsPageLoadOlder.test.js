@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { ConversationsPage } from '../../src/app/views/ConversationsView/ConversationsPage';
 
@@ -51,6 +51,32 @@ jest.mock(
 jest.mock(
   '@ringcentral-integration/micro-message/src/app/views/ConversationsViewSpring/ConversationsPage/i18n',
   () => ({ __esModule: true, default: {} }),
+);
+
+jest.mock(
+  '@ringcentral-integration/micro-message/src/app/views/ConversationsViewSpring/ConversationsPage/ConversationsList',
+  () => {
+    const React = require('react');
+    return {
+      ConversationsList: ({ notFoundMessage, readStatusFilter }) => (
+        <div data-sign="emptyList">{notFoundMessage ?? readStatusFilter}</div>
+      ),
+    };
+  },
+);
+
+jest.mock(
+  '../../src/app/views/ConversationsView/SharedVoicemailFilter',
+  () => {
+    const React = require('react');
+    return {
+      SharedVoicemailFilter: ({ filter, onFilterChange }) => (
+        <button data-sign="sharedFilter" onClick={() => onFilterChange('All')}>
+          {filter}
+        </button>
+      ),
+    };
+  },
 );
 
 jest.mock('../../src/app/views/ConversationsView/ConversationsListItem', () => {
@@ -158,5 +184,53 @@ describe('ConversationsPage older conversation paging', () => {
 
     rerender({ loadingNextPage: false });
     expect(screen.queryByTestId('loadingOlderConversations')).toBeNull();
+  });
+});
+
+describe('ConversationsPage shared voicemail filter', () => {
+  const sharedProps = {
+    conversationFilter: 'Shared',
+    hasSharedFilter: true,
+    typeFilter: 'VoiceMail',
+  };
+
+  test('replaces the upstream filter once shared voicemails exist', () => {
+    const onFilterChange = jest.fn();
+    renderPage({ ...sharedProps, onFilterChange });
+
+    fireEvent.click(screen.getByTestId('sharedFilter'));
+
+    expect(screen.getByTestId('sharedFilter')).toHaveTextContent('Shared');
+    expect(onFilterChange).toHaveBeenCalledWith('All');
+  });
+
+  test('has no shared filter otherwise', () => {
+    renderPage({ typeFilter: 'VoiceMail' });
+
+    expect(screen.queryByTestId('sharedFilter')).toBeNull();
+  });
+
+  test('keeps the filter on an empty list, so it can be turned off', () => {
+    const { rerender } = renderPage({ ...sharedProps, conversations: [] });
+
+    expect(screen.getByTestId('sharedFilter')).toBeInTheDocument();
+    expect(screen.getByTestId('emptyList')).toHaveTextContent('All');
+
+    rerender({ searchInput: 'nobody' });
+    expect(screen.getByTestId('emptyList')).toHaveTextContent(
+      'noSearchResults',
+    );
+  });
+
+  test('checks the server again when an empty tab switches to Shared', () => {
+    const { onEndReached, rerender } = renderPage({
+      ...sharedProps,
+      conversationFilter: 'All',
+      conversations: [],
+    });
+
+    rerender({ conversationFilter: 'Shared' });
+
+    expect(onEndReached).toHaveBeenCalledTimes(2);
   });
 });

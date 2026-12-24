@@ -136,6 +136,9 @@ window.addEventListener('message', (e) => {
 });
 ```
 
+!!! info "Shared voicemail"
+    From v3.0.1, when `enableSharedMessages` is on and the user is a co-recipient of a shared voicemail box, voicemails of that box also come in this event and `rc-inbound-message-notify`. A shared voicemail has an `owner` field with the box `extensionId` and `name`. Personal voicemails have no `owner`. See [Shared messages](../config/shared-messages.md#shared-voicemail).
+
 ### New inbound messages
 
 Get new inbound message event from Embeddable.

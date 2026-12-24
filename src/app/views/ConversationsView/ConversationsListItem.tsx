@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import React, { memo } from 'react';
 
 import { createRefreshContactActionButton } from '../../components/RefreshContactActionButton';
+import { getSharedVoicemailOwner } from '../../services/MessageStore/sharedVoicemail';
 
 import i18n from './i18n';
 import { useAdditionalMessageButtons } from './useAdditionalMessageButtons';
@@ -69,6 +70,8 @@ const ConversationsListItemComponent: React.FC<ConversationsListItemProps> = ({
     info: threadInfo,
     onAction,
   });
+  const ownerName = getSharedVoicemailOwner(conversation)?.name;
+  const sharedBy = ownerName ? t('sharedBy', { ownerName }) : undefined;
   const phoneNumber =
     info.signalSourceInfo?.phoneNumber ||
     info.signalSourceInfo?.extensionNumber;
@@ -116,10 +119,19 @@ const ConversationsListItemComponent: React.FC<ConversationsListItemProps> = ({
           </div>
         }
         secondary={
-          queueName ? (
+          queueName || sharedBy ? (
             <div>
               {displayDescription}
               {queueName}
+              {sharedBy ? (
+                <div
+                  className="truncate"
+                  data-sign="sharedVoicemailOwner"
+                  title={sharedBy}
+                >
+                  {sharedBy}
+                </div>
+              ) : null}
             </div>
           ) : (
             displayDescription

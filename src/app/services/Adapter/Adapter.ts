@@ -84,6 +84,7 @@ import {
 } from '../../../lib/Adapter/ringCXMessageTypes';
 import { callLogSourceRegistry } from '../CallLogger/CallLogSourceRegistry';
 import { runOnAllPorts } from '../../../lib/runOnAllPorts';
+import { createQueuedCall, type QueuedCallParty } from './createQueuedCall';
 import type { RingCXCommandBridge } from './RingCXCommandBridge';
 import { parseUri } from '../../../lib/Adapter/parseUri';
 import { isDuplicated } from '../../../lib/isDuplicated';
@@ -107,15 +108,18 @@ import { RingCX } from '../RingCX';
 import { t as ringCXT } from '../RingCX/i18n';
 import type { AppFeatures as EmbeddableAppFeatures } from '../AppFeatures';
 import type { MatchedContactSelection } from '../MatchedContactSelection';
-import type {
+import {
   MonitoredExtensions,
-  PresenceActiveCall,
+  type PresenceActiveCall,
 } from '../MonitoredExtensions';
 import { SmsTypingTimeTracker } from '../SmsTypingTimeTracker';
 import type { TabManager } from '../TabManager';
 import type { ActiveCallControl as ActiveCallControlV2 } from '../ActiveCallControl';
 import type { EmbeddableCallLogger } from '../CallLogger';
-import type { Webphone as WebphoneV2 } from '../WebphoneV2/Webphone';
+import type {
+  Webphone as WebphoneV2,
+  WebphoneLegacyPickupCall,
+} from '../WebphoneV2/Webphone';
 import { t as webphoneT } from '../WebphoneV2/i18n';
 import { recordStatus } from '../WebphoneV2/recordStatus';
 
@@ -429,7 +433,7 @@ export class Adapter extends RcModule {
     protected _matchedContactSelection?: MatchedContactSelection,
     @optional() protected _conversations?: Conversations,
     @optional() protected _messageThread?: MessageThread,
-    @optional('MonitoredExtensions')
+    @optional()
     protected _monitoredExtensions?: MonitoredExtensions,
     @optional('AdapterOptions') protected _adapterOptions?: AdapterOptions,
     @optional() protected _ringCX?: RingCX,
@@ -1143,7 +1147,12 @@ export class Adapter extends RcModule {
         void this._stopRingCXProgressiveDial();
         break;
       case 'rc-adapter-pick-call':
-        void this._pickCall(data.extensionId, data.telephonySessionId);
+        void this._pickCall(
+          data.extensionId,
+          data.telephonySessionId,
+          data.partyId,
+          data.from,
+        );
         break;
       case 'rc-adapter-pickup-inbound-call':
         void this._pickupInboundCall(data);
@@ -2466,6 +2475,8 @@ export class Adapter extends RcModule {
   private async _pickCall(
     extensionId?: string,
     telephonySessionId?: string,
+    partyId?: string,
+    from?: QueuedCallParty,
   ): Promise<void> {
     if (!extensionId || !telephonySessionId) {
       this._notifyPickCallError(
@@ -2486,21 +2497,35 @@ export class Adapter extends RcModule {
     const activeCall = monitoredExtension?.presence?.activeCalls?.find(
       (call) => call.telephonySessionId === telephonySessionId,
     );
+    const extensionType = monitoredExtension?.extension.type;
     if (!activeCall) {
+      // Park locations and group call pickup keep requiring presence.
+      const isQueue = !extensionType || extensionType === 'Department';
+      if (isQueue && typeof partyId === 'string' && partyId.length > 0) {
+        await this._tryPickCall(
+          'Department',
+          extensionId,
+          createQueuedCall({ telephonySessionId, partyId, from }),
+        );
+        return;
+      }
       this._notifyPickCallError('Call not found in monitored extensions');
       return;
     }
-    const extensionType = monitoredExtension?.extension.type;
     if (!extensionType) {
       this._notifyPickCallError('Extension not found in monitored extensions');
       return;
     }
+    await this._tryPickCall(extensionType, extensionId, activeCall);
+  }
+
+  private async _tryPickCall(
+    extensionType: string,
+    extensionId: string,
+    activeCall: WebphoneLegacyPickupCall,
+  ): Promise<void> {
     try {
-      await this._executePickCall(
-        extensionType,
-        extensionId,
-        activeCall,
-      );
+      await this._executePickCall(extensionType, extensionId, activeCall);
     } catch (error: unknown) {
       this._notifyPickCallError(getErrorMessage(error) || 'Failed to pick call');
     }
@@ -2586,38 +2611,32 @@ export class Adapter extends RcModule {
   private async _executePickCall(
     extensionType: string,
     extensionId: string,
-    activeCall: PresenceActiveCall,
+    activeCall: WebphoneLegacyPickupCall,
   ): Promise<void> {
+    if (
+      !['ParkLocation', 'GroupCallPickup', 'Department'].includes(extensionType)
+    ) {
+      throw new Error(`Unsupported extension type for pick: ${extensionType}`);
+    }
     const fromNumber = this._callingSettings.fromNumber ?? '';
-    if (extensionType === 'ParkLocation') {
-      await this._webphoneV2.pickParkLocation(
-        extensionId,
-        activeCall,
-        fromNumber,
-      );
-      return;
+    const result =
+      extensionType === 'ParkLocation'
+        ? await this._webphoneV2.pickParkLocation(
+            extensionId,
+            activeCall,
+            fromNumber,
+          )
+        : await this._webphoneV2.pickGroupCall(
+            extensionId,
+            activeCall,
+            fromNumber,
+            extensionType === 'Department' ? 'qpk' : 'gcp',
+          );
+    // The webphone logs a failed pickup and resolves without a session, and
+    // errors thrown on the server port do not reach this port.
+    if (!result?.id) {
+      throw new Error('Failed to pick call');
     }
-    if (extensionType === 'GroupCallPickup') {
-      await this._webphoneV2.pickGroupCall(
-        extensionId,
-        activeCall,
-        fromNumber,
-        'gcp',
-      );
-      return;
-    }
-    if (extensionType === 'Department') {
-      await this._webphoneV2.pickGroupCall(
-        extensionId,
-        activeCall,
-        fromNumber,
-        'qpk',
-      );
-      return;
-    }
-    this._notifyPickCallError(
-      `Unsupported extension type for pick: ${extensionType}`,
-    );
   }
 
   private _notifyPickCallError(message: string): void {
