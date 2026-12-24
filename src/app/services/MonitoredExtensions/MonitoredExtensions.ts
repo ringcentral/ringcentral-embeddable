@@ -1,5 +1,6 @@
 import { batchGetApi } from '@ringcentral-integration/commons/lib/batchApiHelper';
 import {
+  AppFeatures,
   Auth,
   Client,
   DataFetcher,
@@ -25,7 +26,6 @@ import {
 } from '@ringcentral-integration/next-core';
 import type { Unsubscribe } from 'redux';
 
-import { AppFeatures } from '@ringcentral-integration/micro-auth/src/app/services/AppFeatures';
 import type { AppFeatures as EmbeddableAppFeatures } from '../AppFeatures';
 
 import { t } from './i18n';

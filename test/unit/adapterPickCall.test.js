@@ -1,3 +1,11 @@
+const mockOptionalTokens = [];
+jest.mock('@ringcentral-integration/next-core', () => ({
+  ...jest.requireActual('@ringcentral-integration/next-core'),
+  optional: (token) => {
+    mockOptionalTokens.push(token);
+    return () => {};
+  },
+}));
 jest.mock('@ringcentral-integration/micro-phone/src/app/views', () => ({
   DialerView: class DialerView {},
 }));
@@ -24,6 +32,9 @@ jest.mock('../../src/app/services/WebphoneV2/i18n', () => ({
 }));
 
 const { Adapter } = require('../../src/app/services/Adapter');
+const {
+  MonitoredExtensions,
+} = require('../../src/app/services/MonitoredExtensions');
 
 const QUEUED_CALL = {
   type: 'rc-adapter-pick-call',
@@ -80,6 +91,15 @@ describe('Adapter pick call', () => {
       expect.objectContaining({ type: 'rc-control-call-error', message }),
     );
   }
+
+  // The app registers the module by class only, so a string token such as
+  // 'MonitoredExtensions' resolves to undefined and no call is ever found.
+  test('injects the monitored extensions by class', () => {
+    expect(Reflect.getMetadata('design:paramtypes', Adapter)).toContain(
+      MonitoredExtensions,
+    );
+    expect(mockOptionalTokens).not.toContain('MonitoredExtensions');
+  });
 
   test.each(['Department', null])(
     'picks a waiting call that presence does not list (extension type %s)',

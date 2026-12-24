@@ -108,9 +108,9 @@ import { RingCX } from '../RingCX';
 import { t as ringCXT } from '../RingCX/i18n';
 import type { AppFeatures as EmbeddableAppFeatures } from '../AppFeatures';
 import type { MatchedContactSelection } from '../MatchedContactSelection';
-import type {
+import {
   MonitoredExtensions,
-  PresenceActiveCall,
+  type PresenceActiveCall,
 } from '../MonitoredExtensions';
 import { SmsTypingTimeTracker } from '../SmsTypingTimeTracker';
 import type { TabManager } from '../TabManager';
@@ -433,7 +433,7 @@ export class Adapter extends RcModule {
     protected _matchedContactSelection?: MatchedContactSelection,
     @optional() protected _conversations?: Conversations,
     @optional() protected _messageThread?: MessageThread,
-    @optional('MonitoredExtensions')
+    @optional()
     protected _monitoredExtensions?: MonitoredExtensions,
     @optional('AdapterOptions') protected _adapterOptions?: AdapterOptions,
     @optional() protected _ringCX?: RingCX,

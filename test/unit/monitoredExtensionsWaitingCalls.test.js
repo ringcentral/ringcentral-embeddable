@@ -1,12 +1,3 @@
-jest.mock('@ringcentral-integration/micro-auth/src/app/services', () => ({
-  ...jest.requireActual('@ringcentral-integration/micro-auth/src/app/services'),
-  DataFetcherConsumer: class DataFetcherConsumer {},
-}));
-jest.mock(
-  '@ringcentral-integration/micro-auth/src/app/services/AppFeatures',
-  () => ({ AppFeatures: class AppFeatures {} }),
-);
-
 const {
   MonitoredExtensions,
 } = require('../../src/app/services/MonitoredExtensions/MonitoredExtensions');
