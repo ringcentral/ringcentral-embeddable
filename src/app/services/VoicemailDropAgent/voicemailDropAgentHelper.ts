@@ -35,6 +35,7 @@ function toTarget(record: unknown): VoicemailDropAgentTarget | null {
     label,
     durationSeconds,
     extensionNumber,
+    ringCxExtensionNumber,
     announcementExtensionNumber,
   } = record as Record<string, unknown>;
   if (typeof messageId !== 'string' || !messageId) return null;
@@ -49,6 +50,9 @@ function toTarget(record: unknown): VoicemailDropAgentTarget | null {
     messageId,
     label,
     ...(isExtensionNumber(extensionNumber) ? { extensionNumber } : {}),
+    ...(isExtensionNumber(ringCxExtensionNumber)
+      ? { ringCxExtensionNumber }
+      : {}),
     ...(typeof durationSeconds === 'number' && durationSeconds >= 0
       ? { durationSeconds }
       : {}),

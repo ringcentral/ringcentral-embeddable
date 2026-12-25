@@ -146,8 +146,9 @@ export class VoicemailDrop extends RcModule {
   }
 
   /**
-   * Cloud messages a RingCX call can drop: Embeddable hears the greeting end
-   * and transfers to the announcement extension, so the target must name one.
+   * Cloud messages a RingCX call can drop: the service hears the greeting, or
+   * Embeddable does and transfers to the announcement extension, so the target
+   * must name one of the two.
    */
   @computed((that: VoicemailDrop) => [
     that._voicemailDropAgent.targets,
@@ -156,8 +157,9 @@ export class VoicemailDrop extends RcModule {
   get cxAgentDropItems(): VoicemailDropItem[] {
     return this.agentDropItems.filter(({ id }) =>
       this._voicemailDropAgent.targets.some(
-        ({ messageId, announcementExtensionNumber }) =>
-          messageId === id && Boolean(announcementExtensionNumber),
+        ({ messageId, ringCxExtensionNumber, announcementExtensionNumber }) =>
+          messageId === id &&
+          Boolean(ringCxExtensionNumber ?? announcementExtensionNumber),
       ),
     );
   }

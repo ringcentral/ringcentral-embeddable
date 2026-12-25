@@ -894,7 +894,7 @@ describe('greeting-end detection for RingCX cloud drops', () => {
     expect(audioContext.audioWorklet.addModule).toHaveBeenCalledTimes(2);
   });
 
-  test('offers RingCX calls only messages with an announcement extension', () => {
+  test('offers RingCX calls only messages with an announcement extension or a RingCX number', () => {
     const { service } = createVoicemailDrop({
       voicemailDropAgent: {
         enabled: true,
@@ -906,12 +906,13 @@ describe('greeting-end detection for RingCX cloud drops', () => {
             extensionNumber: '2',
             announcementExtensionNumber: '9002',
           },
+          { messageId: 'c', label: 'C', ringCxExtensionNumber: '3' },
         ],
       },
     });
 
-    expect(service.agentDropItems.map(({ id }) => id)).toEqual(['a', 'b']);
-    expect(service.cxAgentDropItems.map(({ id }) => id)).toEqual(['b']);
+    expect(service.agentDropItems.map(({ id }) => id)).toEqual(['a', 'b', 'c']);
+    expect(service.cxAgentDropItems.map(({ id }) => id)).toEqual(['b', 'c']);
   });
 });
 

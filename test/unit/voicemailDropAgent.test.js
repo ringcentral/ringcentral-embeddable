@@ -101,6 +101,25 @@ describe('voicemail drop agent helpers', () => {
     ]);
   });
 
+  test('C9: reads the RingCX transfer number, digits only, beside the announcement extension', () => {
+    const onSip = { messageId: 'm1', label: 'SIP', announcementExtensionNumber: '9001' };
+    const list = parseDropTargetList(
+      {
+        available: true,
+        records: [
+          { ...onSip, ringCxExtensionNumber: '8001' },
+          { ...onSip, messageId: 'm2', ringCxExtensionNumber: 'sip:8002@example.test' },
+        ],
+      },
+      60000,
+    );
+    // No RingEX number: such a call is dropped with this app's own detection.
+    expect(list.targets).toEqual([
+      { ...onSip, ringCxExtensionNumber: '8001' },
+      { ...onSip, messageId: 'm2' },
+    ]);
+  });
+
   test('CM10: keeps a message without an instance number when it has an announcement extension', () => {
     const list = parseDropTargetList(
       {

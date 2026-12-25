@@ -423,6 +423,56 @@ describe('CxVoicemailDrop cloud messages', () => {
     expect(routedSideWidgetView.showPage).toHaveBeenCalledWith(cxPath.disposition(CX_CALL_ID));
   });
 
+  describe('C9: when the service can hear RingCX calls', () => {
+    const SERVICE = '8001';
+
+    test('cold-transfers to the service at once, without listening', async () => {
+      const { bridge, call, cxClient, host, routedSideWidgetView, voicemailDrop, webphone } =
+        createVoicemailDrop(cloudOnly);
+      const [handler] = host.setVoicemailDropAgentHandler.mock.calls[0];
+
+      await expect(handler(CX_CALL_ID, SERVICE, { transferNow: true })).resolves.toBe(true);
+
+      expect(cxClient.coldTransferCall.mock.calls).toEqual([
+        [{ dialDest: '+16504360000*8001@RC_EXT' }],
+      ]);
+      expect(webphone.detectGreetingEnd).not.toHaveBeenCalled();
+      expect(bridge.onVoicemailDropped.mock.calls).toEqual([[call, voicemailDropStatus.finished]]);
+      expect(routedSideWidgetView.showPage).toHaveBeenCalledWith(cxPath.disposition(CX_CALL_ID));
+      expect(voicemailDrop.drops).toEqual({});
+    });
+
+    test('leaves the agent on the call when RingCX refuses', async () => {
+      const { bridge, cxClient, routedSideWidgetView, voicemailDrop } =
+        createVoicemailDrop(cloudOnly);
+      cxClient.coldTransferCall.mockRejectedValue({ status: 'FAILURE' });
+
+      await expect(
+        voicemailDrop.dropAgentMessage(CX_CALL_ID, SERVICE, { transferNow: true }),
+      ).resolves.toBe(false);
+
+      expect(bridge.onVoicemailDropped).not.toHaveBeenCalled();
+      expect(routedSideWidgetView.showPage).not.toHaveBeenCalled();
+      expect(voicemailDrop.canDropVoicemail(CX_CALL_ID)).toBe(true);
+    });
+
+    test('does not transfer twice', async () => {
+      const { cxClient, voicemailDrop } = createVoicemailDrop(cloudOnly);
+      const [first, second] = await Promise.all([
+        voicemailDrop.transferToAgent(CX_CALL_ID, SERVICE),
+        voicemailDrop.transferToAgent(CX_CALL_ID, SERVICE),
+      ]);
+      expect([first, second]).toEqual([true, false]);
+      expect(cxClient.coldTransferCall).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(refusals)('does not transfer when %s', async (_name, options) => {
+      const { cxClient, voicemailDrop } = createVoicemailDrop({ ...cloudOnly, ...options });
+      await expect(voicemailDrop.transferToAgent(CX_CALL_ID, SERVICE)).resolves.toBe(false);
+      expect(cxClient.coldTransferCall).not.toHaveBeenCalled();
+    });
+  });
+
   test('VF1: does not transfer before the greeting ends', async () => {
     const { voicemailDrop, cxClient, webphone, reportStatus } = await startCloudDrop();
     await reportStatus(waitingForGreetingEnd);

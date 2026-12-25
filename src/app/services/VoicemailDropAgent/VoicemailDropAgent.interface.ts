@@ -7,12 +7,17 @@ export interface VoicemailDropAgentTarget {
   readonly label: string;
   readonly durationSeconds?: number;
   /**
-   * Where to blind-transfer the call. Valid only while the list is fresh: an
-   * admin repair can renumber it (service guarantee C2). Absent on a message
-   * without cloud detection: this app must hear the greeting end itself and
+   * Where to blind-transfer a RingEX call. Valid only while the list is fresh: an
+   * admin repair can renumber it (service guarantee C2). Absent when the service
+   * cannot hear a RingEX call: this app must hear the greeting end itself and
    * use `announcementExtensionNumber`.
    */
   readonly extensionNumber?: string;
+  /**
+   * The same for a RingCX call: where to cold-transfer it at once, because the
+   * service hears the greeting (service guarantee C9). Never for a RingEX call.
+   */
+  readonly ringCxExtensionNumber?: string;
   /**
    * The extension that plays the message as soon as it answers. Transfer to it
    * only once the greeting has ended (service guarantee C8). It changes when

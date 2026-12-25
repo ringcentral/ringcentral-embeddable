@@ -16,12 +16,16 @@ import {
 import React, { useRef } from 'react';
 
 import { embeddableTrackEvents } from '../../services/Analytics/embeddableTrackEvents';
-import type { CxVoicemailDropPickerOptions } from '../../services/RingCX/RingCX.interface';
+import type {
+  CxVoicemailDropAgentOptions,
+  CxVoicemailDropPickerOptions,
+} from '../../services/RingCX/RingCX.interface';
 import { VoicemailDrop } from '../../services/VoicemailDrop';
 import type { VoicemailDropItem } from '../../services/VoicemailDrop/VoicemailDrop.interface';
 import {
   VoicemailDropAgent,
   type VoicemailDropAgentOutcome,
+  type VoicemailDropAgentTarget,
 } from '../../services/VoicemailDropAgent';
 import { VoicemailDropAgentCall } from '../../services/VoicemailDropAgentCall';
 import type { Webphone } from '../../services/WebphoneV2';
@@ -60,16 +64,23 @@ export type CxVoicemailDropHandler = (
 
 /**
  * Waits for the greeting to end on a RingCX call, then transfers it to the
- * message's announcement extension. Resolves to whether the wait started. The
+ * message's announcement extension. Resolves to whether the wait started. With
+ * `transferNow` it transfers at once and resolves to whether that worked. The
  * RingCX chunk supplies it, as the drop handler.
  */
 export type CxVoicemailDropAgentHandler = (
   cxCallId: string,
-  announcementExtensionNumber: string,
+  extensionNumber: string,
+  options?: CxVoicemailDropAgentOptions,
 ) => Promise<boolean>;
 
-/** Sends the call to a cloud message's extension; resolves to whether it went. */
-type AgentTransfer = (extensionNumber: string) => Promise<boolean>;
+/** How one kind of call goes to the service. */
+interface AgentRoute {
+  /** The message's extension for that kind of call. */
+  numberOf: (target: VoicemailDropAgentTarget) => string | undefined;
+  /** Sends the call there; resolves to whether it went. */
+  transfer: (extensionNumber: string) => Promise<boolean>;
+}
 
 /** The message sources a RingCX call can drop, as its chunk reported them. */
 interface CxPickerSources {
@@ -252,10 +263,13 @@ export class VoicemailDropView extends RcViewModule {
       if (target && !target.extensionNumber) {
         return this._dropClientOnlyMessage(sessionId, item.id);
       }
-      return this._dropAgentMessage(item.id, {
+      const failure = await this._dropAgentMessage(item.id, {
+        numberOf: ({ extensionNumber }) => extensionNumber,
         transfer: (extensionNumber) =>
           this._transferWebphoneCall(sessionId, extensionNumber),
       });
+      if (!failure) this._router.push('/dialer');
+      return failure;
     }
     return this._dropLocalMessage(sessionId, item.id);
   }
@@ -277,23 +291,37 @@ export class VoicemailDropView extends RcViewModule {
   }
 
   /**
-   * On a CX call both sources wait for the greeting on the CX voice channel.
-   * Then a cloud message transfers the call, and a local one plays into it.
+   * A cloud message goes to the service at once when the service can hear RingCX
+   * calls (service guarantee C9). Otherwise both sources wait for the greeting
+   * on the CX voice channel: then a cloud message transfers the call, and a
+   * local one plays into it.
    */
   private async _dropOnCxCall(
     cxCallId: string,
     item: VoicemailDropItem,
   ): Promise<VoicemailDropFailure | null> {
     if (item.source === 'agent') {
-      return this._dropAgentMessageOnCxCall(cxCallId, item.id);
+      const target = await this._voicemailDropAgent.getFreshTarget(item.id);
+      if (!target?.ringCxExtensionNumber) {
+        return this._dropAgentMessageOnCxCall(cxCallId, item.id);
+      }
+      return this._dropAgentMessage(item.id, {
+        numberOf: ({ ringCxExtensionNumber }) => ringCxExtensionNumber,
+        transfer: async (extensionNumber) =>
+          Boolean(
+            await this._cxAgentDropHandler?.(cxCallId, extensionNumber, {
+              transferNow: true,
+            }),
+          ),
+      });
     }
     const dropped = await this._dropCxMessage(cxCallId, item.id);
     return dropped ? null : 'dropFailed';
   }
 
   /**
-   * RingCX calls reach the service's media agent without the callee's audio,
-   * so Embeddable hears the greeting end itself and transfers straight to the
+   * Where RingCX calls reach the service's media agent without the callee's
+   * audio, Embeddable hears the greeting end itself and transfers straight to the
    * announcement extension. The media agent takes no part: no readiness check.
    * The CX call page shows the progress, so the picker only closes.
    */
@@ -356,16 +384,15 @@ export class VoicemailDropView extends RcViewModule {
    */
   private async _dropAgentMessage(
     messageId: string,
-    { transfer }: { transfer: AgentTransfer },
+    route: AgentRoute,
   ): Promise<VoicemailDropFailure | null> {
-    const outcome = await this._transferToAgent(messageId, transfer);
+    const outcome = await this._transferToAgent(messageId, route);
     this._trackAgentTransfer(outcome);
     if (outcome !== 'transferred') {
       return AGENT_FAILURES[outcome];
     }
     this._toast.success({ message: t('agentDropStarted') });
     void this.close();
-    this._router.push('/dialer');
     return null;
   }
 
@@ -375,10 +402,11 @@ export class VoicemailDropView extends RcViewModule {
    */
   private async _transferToAgent(
     messageId: string,
-    transfer: AgentTransfer,
+    { numberOf, transfer }: AgentRoute,
   ): Promise<VoicemailDropAgentOutcome> {
     const target = await this._voicemailDropAgent.getFreshTarget(messageId);
-    if (!target?.extensionNumber) {
+    const extensionNumber = target && numberOf(target);
+    if (!extensionNumber) {
       return 'messageUnavailable';
     }
     const ready = await this._voicemailDropAgent.checkReadiness();
@@ -386,7 +414,7 @@ export class VoicemailDropView extends RcViewModule {
       return 'notReady';
     }
     try {
-      const transferred = await transfer(target.extensionNumber);
+      const transferred = await transfer(extensionNumber);
       return transferred ? 'transferred' : 'transferFailed';
     } catch {
       return 'transferFailed';

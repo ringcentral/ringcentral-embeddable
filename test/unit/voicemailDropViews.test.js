@@ -503,6 +503,53 @@ describe('VoicemailDropView', () => {
       expect(dependencies.router.push).not.toHaveBeenCalled();
     });
 
+    describe('C9: when the service can hear RingCX calls', () => {
+      const onSip = {
+        messageId: 'cloud',
+        label: 'Cloud',
+        ringCxExtensionNumber: '8001',
+        announcementExtensionNumber: '9001',
+      };
+      async function openOnSip(drop = jest.fn(async () => true)) {
+        const context = createView();
+        context.dependencies.voicemailDropAgent.getFreshTarget.mockResolvedValue(onSip);
+        context.view.setCxAgentDropHandler(drop);
+        await context.view.openForCxCall('cx-call', bothSources);
+        return { ...context, drop };
+      }
+
+      test('transfers at once to the service, after its readiness check', async () => {
+        const { dependencies, drop, handle, view } = await openOnSip();
+
+        await expect(view._dropMessage(agentItem)).resolves.toBeNull();
+
+        expect(dependencies.voicemailDropAgent.checkReadiness).toHaveBeenCalledTimes(1);
+        expect(drop.mock.calls).toEqual([['cx-call', '8001', { transferNow: true }]]);
+        expect(dependencies.toast.success).toHaveBeenCalledTimes(1);
+        expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
+        // The agent stays on the CX call page for the disposition.
+        expect(dependencies.router.push).not.toHaveBeenCalled();
+      });
+
+      test('C6: transfers nothing when the service is not ready', async () => {
+        const { dependencies, drop, view } = await openOnSip();
+        dependencies.voicemailDropAgent.checkReadiness.mockResolvedValue(false);
+
+        await expect(view._dropMessage(agentItem)).resolves.toBe('agentNotReady');
+
+        expect(drop).not.toHaveBeenCalled();
+      });
+
+      test('keeps the picker open when RingCX refuses the transfer', async () => {
+        const { dependencies, view } = await openOnSip(jest.fn(async () => false));
+
+        await expect(view._dropMessage(agentItem)).resolves.toBe('dropFailed');
+
+        expect(dependencies.sideWidgetView.closeContent).not.toHaveBeenCalled();
+        expect(dependencies.toast.success).not.toHaveBeenCalled();
+      });
+    });
+
     test('does not start when the message has no announcement extension now', async () => {
       const { dependencies, view } = createView();
       const drop = jest.fn(async () => true);
