@@ -52,6 +52,8 @@ export function addEmbeddableCallActions(
      * the call is disabled — the same set legacy's ActiveCallPad greyed out.
      */
     droppingVoicemail?: boolean;
+    /** The drop still waits for the greeting and can give the call back. */
+    canTakeOver?: boolean;
   },
 ): ICallAction[] {
   let result = options.isOtherDeviceCall
@@ -98,9 +100,12 @@ export function addEmbeddableCallActions(
     });
   }
   if (options.droppingVoicemail) {
-    result = result.map((action) =>
-      action.type === 'hangUp' ? action : { ...action, disabled: true },
-    );
+    result = result.map((action) => {
+      if (action.type === 'hangUp') return action;
+      // The panel labels it "Take over" while a drop runs.
+      const takeOver = action.type === 'voicemail' && options.canTakeOver;
+      return { ...action, disabled: !takeOver };
+    });
   }
   return result;
 }

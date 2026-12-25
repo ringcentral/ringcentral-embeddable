@@ -33,6 +33,7 @@ import type {
 
 import { SmartNotes } from '../../../services/SmartNotes';
 import { VoicemailDrop } from '../../../services/VoicemailDrop';
+import { VoicemailDropAgentCall } from '../../../services/VoicemailDropAgentCall';
 import type { Webphone } from '../../../services/WebphoneV2';
 import { SmartNotesView } from '../../SmartNotesView';
 import { VoicemailDropView } from '../../VoicemailDropView';
@@ -64,6 +65,7 @@ export class CallControlView extends CallControlViewBase {
     voicemailDropView: VoicemailDropView,
     smartNotes: SmartNotes,
     smartNotesView: SmartNotesView,
+    voicemailDropAgentCall: VoicemailDropAgentCall,
     @optional('CallControlViewOptions')
     callControlViewOptions?: CallControlViewOptions,
   ) {
@@ -92,6 +94,7 @@ export class CallControlView extends CallControlViewBase {
     this._voicemailDropView = voicemailDropView;
     this._smartNotes = smartNotes;
     this._smartNotesView = smartNotesView;
+    this._voicemailDropAgentCall = voicemailDropAgentCall;
     // SmartNotes stays pending without the smart notes permission. The call
     // controls only read it while rendering, so waiting on it would keep this
     // view, and the connecting view that depends on it, from initializing.
@@ -112,6 +115,7 @@ export class CallControlView extends CallControlViewBase {
   private readonly _voicemailDropView: VoicemailDropView;
   private readonly _smartNotes: SmartNotes;
   private readonly _smartNotesView: SmartNotesView;
+  private readonly _voicemailDropAgentCall: VoicemailDropAgentCall;
 
   @delegate('server')
   async navigateToPark(telephonySessionId: string): Promise<void> {
@@ -132,6 +136,7 @@ export class CallControlView extends CallControlViewBase {
       isWebphoneMode,
       webphoneSession,
       hasVoicemailDropPermission,
+      waitingSessionIds,
       flipNumbers,
     } = useConnector(() => ({
       session: this._parkActiveCallControl.getActiveSession(telephonySessionId),
@@ -142,6 +147,7 @@ export class CallControlView extends CallControlViewBase {
       // Local messages are on, or the agent service lists some for the
       // account.
       hasVoicemailDropPermission: this._voicemailDrop.canDropVoicemailOnCall,
+      waitingSessionIds: this._voicemailDropAgentCall.waitingSessionIds,
       flipNumbers: this._flipForwardingNumber.flipNumbers,
     }));
     const isOnHold = session?.isOnHold ?? false;
@@ -174,6 +180,9 @@ export class CallControlView extends CallControlViewBase {
     );
     return addEmbeddableCallActions(baseActions, {
       droppingVoicemail,
+      canTakeOver: Boolean(
+        webphoneSession && waitingSessionIds.includes(webphoneSession.id),
+      ),
       parkDisabled,
       voicemailDropDisabled,
       flipDisabled,
@@ -209,7 +218,9 @@ export class CallControlView extends CallControlViewBase {
         const sessionId = this._webphone.sessions.find(
           (session) => session.partyData?.sessionId === telephonySessionId,
         )?.id;
-        if (sessionId) {
+        if (sessionId && this._voicemailDropAgentCall.isWaiting(sessionId)) {
+          await this._voicemailDropAgentCall.takeOver(sessionId);
+        } else if (sessionId) {
           await this._voicemailDropView.open(sessionId);
         }
         return;

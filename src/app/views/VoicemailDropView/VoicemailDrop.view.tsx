@@ -23,6 +23,7 @@ import {
   VoicemailDropAgent,
   type VoicemailDropAgentOutcome,
 } from '../../services/VoicemailDropAgent';
+import { VoicemailDropAgentCall } from '../../services/VoicemailDropAgentCall';
 import type { Webphone } from '../../services/WebphoneV2';
 import {
   SideWidgetView,
@@ -58,12 +59,13 @@ export type CxVoicemailDropHandler = (
 ) => Promise<boolean>;
 
 /**
- * Cold-transfers a RingCX call to a RingEX extension and resolves to whether
- * RingCX accepted it. The RingCX chunk supplies it, as the drop handler.
+ * Waits for the greeting to end on a RingCX call, then transfers it to the
+ * message's announcement extension. Resolves to whether the wait started. The
+ * RingCX chunk supplies it, as the drop handler.
  */
-export type CxVoicemailDropAgentTransferHandler = (
+export type CxVoicemailDropAgentHandler = (
   cxCallId: string,
-  extensionNumber: string,
+  announcementExtensionNumber: string,
 ) => Promise<boolean>;
 
 /** Sends the call to a cloud message's extension; resolves to whether it went. */
@@ -87,6 +89,7 @@ export class VoicemailDropView extends RcViewModule {
     private _portManager: PortManager,
     private _voicemailDropAgent: VoicemailDropAgent,
     private _toast: Toast,
+    private _voicemailDropAgentCall: VoicemailDropAgentCall,
   ) {
     super();
   }
@@ -108,8 +111,7 @@ export class VoicemailDropView extends RcViewModule {
   private _cxDropHandler: CxVoicemailDropHandler | null = null;
 
   /** Per port, as `_cxDropHandler`. */
-  private _cxAgentTransferHandler: CxVoicemailDropAgentTransferHandler | null =
-    null;
+  private _cxAgentDropHandler: CxVoicemailDropAgentHandler | null = null;
 
   override onInit(): void {
     // The tab and its call are server state, so only the server closes it.
@@ -166,11 +168,9 @@ export class VoicemailDropView extends RcViewModule {
     this._cxDropHandler = handler;
   }
 
-  /** Lets the RingCX chunk transfer CX calls for cloud messages. */
-  setCxAgentTransferHandler(
-    handler: CxVoicemailDropAgentTransferHandler | null,
-  ): void {
-    this._cxAgentTransferHandler = handler;
+  /** Lets the RingCX chunk drop cloud messages on CX calls. */
+  setCxAgentDropHandler(handler: CxVoicemailDropAgentHandler | null): void {
+    this._cxAgentDropHandler = handler;
   }
 
   /**
@@ -248,10 +248,13 @@ export class VoicemailDropView extends RcViewModule {
       return 'dropFailed';
     }
     if (item.source === 'agent') {
+      const target = await this._voicemailDropAgent.getFreshTarget(item.id);
+      if (target && !target.extensionNumber) {
+        return this._dropClientOnlyMessage(sessionId, item.id);
+      }
       return this._dropAgentMessage(item.id, {
         transfer: (extensionNumber) =>
           this._transferWebphoneCall(sessionId, extensionNumber),
-        goToDialer: true,
       });
     }
     return this._dropLocalMessage(sessionId, item.id);
@@ -274,23 +277,75 @@ export class VoicemailDropView extends RcViewModule {
   }
 
   /**
-   * A cloud message cold-transfers the CX call through the RingCX chunk; the
-   * agent then dispositions the call, so the widget stays where it is. A
-   * local message plays on the CX voice channel.
+   * On a CX call both sources wait for the greeting on the CX voice channel.
+   * Then a cloud message transfers the call, and a local one plays into it.
    */
   private async _dropOnCxCall(
     cxCallId: string,
     item: VoicemailDropItem,
   ): Promise<VoicemailDropFailure | null> {
     if (item.source === 'agent') {
-      return this._dropAgentMessage(item.id, {
-        transfer: (extensionNumber) =>
-          this._transferCxCall(cxCallId, extensionNumber),
-        goToDialer: false,
-      });
+      return this._dropAgentMessageOnCxCall(cxCallId, item.id);
     }
     const dropped = await this._dropCxMessage(cxCallId, item.id);
     return dropped ? null : 'dropFailed';
+  }
+
+  /**
+   * RingCX calls reach the service's media agent without the callee's audio,
+   * so Embeddable hears the greeting end itself and transfers straight to the
+   * announcement extension. The media agent takes no part: no readiness check.
+   * The CX call page shows the progress, so the picker only closes.
+   */
+  private async _dropAgentMessageOnCxCall(
+    cxCallId: string,
+    messageId: string,
+  ): Promise<VoicemailDropFailure | null> {
+    const extensionNumber =
+      await this._voicemailDropAgent.getAnnouncementExtensionNumber(messageId);
+    if (!extensionNumber) {
+      return AGENT_FAILURES.messageUnavailable;
+    }
+    let started: boolean | undefined;
+    try {
+      started = await this._cxAgentDropHandler?.(
+        cxCallId,
+        extensionNumber,
+      );
+    } catch (error) {
+      this.logger.warn('Voicemail drop on the RingCX call failed', error);
+    }
+    if (!started) {
+      return 'dropFailed';
+    }
+    void this.close();
+    return null;
+  }
+
+  /**
+   * A message without cloud detection: this app hears the greeting end and
+   * then transfers (service rule CM10), so there is no readiness check. The
+   * wait goes on in the background, so the rep can start the next call.
+   */
+  private async _dropClientOnlyMessage(
+    sessionId: string,
+    messageId: string,
+  ): Promise<VoicemailDropFailure | null> {
+    const extensionNumber =
+      await this._voicemailDropAgent.getAnnouncementExtensionNumber(messageId);
+    if (!extensionNumber) {
+      return AGENT_FAILURES.messageUnavailable;
+    }
+    const started = await this._voicemailDropAgentCall.start(
+      sessionId,
+      extensionNumber,
+    );
+    if (!started) {
+      return 'dropFailed';
+    }
+    void this.close();
+    this._router.push('/dialer');
+    return null;
   }
 
   /**
@@ -301,7 +356,7 @@ export class VoicemailDropView extends RcViewModule {
    */
   private async _dropAgentMessage(
     messageId: string,
-    { transfer, goToDialer }: { transfer: AgentTransfer; goToDialer: boolean },
+    { transfer }: { transfer: AgentTransfer },
   ): Promise<VoicemailDropFailure | null> {
     const outcome = await this._transferToAgent(messageId, transfer);
     this._trackAgentTransfer(outcome);
@@ -310,9 +365,7 @@ export class VoicemailDropView extends RcViewModule {
     }
     this._toast.success({ message: t('agentDropStarted') });
     void this.close();
-    if (goToDialer) {
-      this._router.push('/dialer');
-    }
+    this._router.push('/dialer');
     return null;
   }
 
@@ -325,7 +378,7 @@ export class VoicemailDropView extends RcViewModule {
     transfer: AgentTransfer,
   ): Promise<VoicemailDropAgentOutcome> {
     const target = await this._voicemailDropAgent.getFreshTarget(messageId);
-    if (!target) {
+    if (!target?.extensionNumber) {
       return 'messageUnavailable';
     }
     const ready = await this._voicemailDropAgent.checkReadiness();
@@ -347,16 +400,6 @@ export class VoicemailDropView extends RcViewModule {
   ): Promise<boolean> {
     await this._webphone.transfer(extensionNumber, sessionId);
     return true;
-  }
-
-  private async _transferCxCall(
-    cxCallId: string,
-    extensionNumber: string,
-  ): Promise<boolean> {
-    if (!this._cxAgentTransferHandler) {
-      return false;
-    }
-    return this._cxAgentTransferHandler(cxCallId, extensionNumber);
   }
 
   @track((_that: VoicemailDropView, outcome: VoicemailDropAgentOutcome) => [
@@ -426,9 +469,12 @@ export class VoicemailDropView extends RcViewModule {
         const forCxCall = Boolean(this.currentCxCallId);
         const showAgent = this._showsAgentMessages();
         const showLocal = this._showsLocalMessages();
+        const agentItems = forCxCall
+          ? this._voicemailDrop.cxAgentDropItems
+          : this._voicemailDrop.agentDropItems;
         return {
           items: [
-            ...(showAgent ? this._voicemailDrop.agentDropItems : []),
+            ...(showAgent ? agentItems : []),
             ...(showLocal ? this._voicemailDrop.localDropItems : []),
           ],
           forCxCall,

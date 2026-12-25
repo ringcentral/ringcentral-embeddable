@@ -231,6 +231,7 @@ export class BrowserWebRtcSession implements WebphoneWebRtcSession {
    */
   async stopSessionAudio({
     keepVoiceChannel = false,
+    keepSpeaker = keepVoiceChannel,
   }: {
     /**
      * The session outlives the call, as the RingCX voice channel does. Only
@@ -239,6 +240,8 @@ export class BrowserWebRtcSession implements WebphoneWebRtcSession {
      * on the next call.
      */
     keepVoiceChannel?: boolean;
+    /** Whether the user goes on hearing the call. */
+    keepSpeaker?: boolean;
   } = {}) {
     if (!keepVoiceChannel) {
       await this._noiseReduction?.reset(this._context.callId);
@@ -248,7 +251,7 @@ export class BrowserWebRtcSession implements WebphoneWebRtcSession {
     peerConnection.getSenders().forEach((sender) => {
       if (sender.track) sender.track.enabled = false;
     });
-    if (keepVoiceChannel) return;
+    if (keepSpeaker) return;
     const outputTrack = this.remoteAudioTrack;
     const audio = this._audio;
     if (!audio?.srcObject || !outputTrack) return;

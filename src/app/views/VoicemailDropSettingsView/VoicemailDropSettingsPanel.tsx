@@ -332,7 +332,7 @@ export function VoicemailDropSettingsPanel({
             </div>
           ) : null}
         </section>
-        {localEnabled ? (
+        {localEnabled || agentEnabled ? (
           <section
             className="mt-8 px-4"
             aria-labelledby="voicemail-silence-label"
@@ -373,7 +373,7 @@ export function VoicemailDropSettingsPanel({
                 component="p"
                 className="typography-descriptor mt-1 text-neutral-b2"
               >
-                {t('silenceDurationLocalOnly')}
+                {t('silenceDurationScope')}
               </Text>
             ) : null}
           </section>

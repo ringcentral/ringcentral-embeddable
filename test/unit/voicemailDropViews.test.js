@@ -145,6 +145,7 @@ describe('VoicemailDropView', () => {
         hasVoicemailDropAgentPermission: true,
         dropItems: [agentItem, localItem],
         agentDropItems: [agentItem],
+        cxAgentDropItems: [agentItem],
         localDropItems: [localItem],
         fetchExternalVoicemailDropFiles: jest.fn(async () => {}),
       },
@@ -159,9 +160,11 @@ describe('VoicemailDropView', () => {
         listStatus: 'available',
         fetchTargetsIfStale: jest.fn(async () => {}),
         getFreshTarget: jest.fn(async () => target),
+        getAnnouncementExtensionNumber: jest.fn(async () => '9001'),
         checkReadiness: jest.fn(async () => true),
       },
       toast: { success: jest.fn() },
+      voicemailDropAgentCall: { start: jest.fn(async () => true) },
       ...overrides,
     };
     const view = new VoicemailDropView(
@@ -172,6 +175,7 @@ describe('VoicemailDropView', () => {
       dependencies.portManager,
       dependencies.voicemailDropAgent,
       dependencies.toast,
+      dependencies.voicemailDropAgentCall,
     );
     return {
       dependencies,
@@ -255,6 +259,37 @@ describe('VoicemailDropView', () => {
     expect(dependencies.toast.success).toHaveBeenCalledWith({ message: 'agentDropStarted' });
     expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
     expect(dependencies.router.push).toHaveBeenCalledWith('/dialer');
+  });
+
+  describe('a message without cloud detection on a RingEX call (CM10)', () => {
+    const clientOnly = { messageId: 'cloud', label: 'Cloud', announcementExtensionNumber: '9001' };
+
+    test('waits for the greeting here, and frees the rep for the next call', async () => {
+      const { dependencies, handle, view } = createView();
+      dependencies.voicemailDropAgent.getFreshTarget.mockResolvedValue(clientOnly);
+      view.open('session');
+
+      await expect(view._dropMessage(agentItem)).resolves.toBeNull();
+
+      expect(dependencies.voicemailDropAgentCall.start).toHaveBeenCalledWith('session', '9001');
+      expect(dependencies.voicemailDropAgent.checkReadiness).not.toHaveBeenCalled();
+      expect(dependencies.webphone.transfer).not.toHaveBeenCalled();
+      expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
+      expect(dependencies.router.push).toHaveBeenCalledWith('/dialer');
+    });
+
+    test('keeps the picker open when the wait does not start or the message is gone', async () => {
+      const { dependencies, view } = createView();
+      dependencies.voicemailDropAgent.getFreshTarget.mockResolvedValue(clientOnly);
+      view.open('session');
+
+      dependencies.voicemailDropAgentCall.start.mockResolvedValueOnce(false);
+      await expect(view._dropMessage(agentItem)).resolves.toBe('dropFailed');
+
+      dependencies.voicemailDropAgent.getAnnouncementExtensionNumber.mockResolvedValueOnce(null);
+      await expect(view._dropMessage(agentItem)).resolves.toBe('agentMessageUnavailable');
+      expect(dependencies.sideWidgetView.closeContent).not.toHaveBeenCalled();
+    });
   });
 
   test('does not transfer when the media agent is not ready', async () => {
@@ -430,6 +465,7 @@ describe('VoicemailDropView', () => {
           hasVoicemailDropAgentPermission: false,
           dropItems: [],
           agentDropItems: [],
+          cxAgentDropItems: [],
           localDropItems: [],
           fetchExternalVoicemailDropFiles: jest.fn(async () => {}),
         },
@@ -439,72 +475,72 @@ describe('VoicemailDropView', () => {
       expect(dependencies.sideWidgetView.openContent).not.toHaveBeenCalled();
     });
 
-    test('cold-transfers through the RingCX chunk after a readiness check', async () => {
+    test('lists only cloud messages a RingCX call can drop', async () => {
+      const { dependencies, getContentConfig, view } = createView();
+      dependencies.voicemailDrop.cxAgentDropItems = [];
+      await view.openForCxCall('cx-call', bothSources);
+      const Content = getContentConfig().view;
+      render(<Content showCloseButton />);
+      expect(VoicemailDropPanel.mock.calls.at(-1)[0].items).toEqual([localItem]);
+    });
+
+    test('hands the announcement to the RingCX chunk, without a readiness check', async () => {
       const { dependencies, handle, view } = createView();
-      const order = [];
-      dependencies.voicemailDropAgent.checkReadiness.mockImplementation(async () => {
-        order.push('readiness');
-        return true;
-      });
-      const transfer = jest.fn(async () => {
-        order.push('transfer');
-        return true;
-      });
-      view.setCxAgentTransferHandler(transfer);
+      const drop = jest.fn(async () => true);
+      view.setCxAgentDropHandler(drop);
       await view.openForCxCall('cx-call', bothSources);
 
       await expect(view._dropMessage(agentItem)).resolves.toBeNull();
 
-      expect(dependencies.voicemailDropAgent.getFreshTarget).toHaveBeenCalledWith('cloud');
-      expect(order).toEqual(['readiness', 'transfer']);
-      expect(transfer).toHaveBeenCalledWith('cx-call', '8001');
+      expect(dependencies.voicemailDropAgent.getAnnouncementExtensionNumber).toHaveBeenCalledWith('cloud');
+      expect(drop).toHaveBeenCalledWith('cx-call', '9001');
+      // The media agent takes no part in this path.
+      expect(dependencies.voicemailDropAgent.checkReadiness).not.toHaveBeenCalled();
       expect(dependencies.webphone.transfer).not.toHaveBeenCalled();
-      expect(dependencies.toast.success).toHaveBeenCalledWith({ message: 'agentDropStarted' });
+      // The message is not on its way yet; the call page shows the wait.
+      expect(dependencies.toast.success).not.toHaveBeenCalled();
       expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
-      // The agent goes on to disposition the CX call, not to the dialer.
       expect(dependencies.router.push).not.toHaveBeenCalled();
     });
 
-    test('does not transfer when the media agent is not ready', async () => {
+    test('does not start when the message has no announcement extension now', async () => {
       const { dependencies, view } = createView();
-      const transfer = jest.fn(async () => true);
-      view.setCxAgentTransferHandler(transfer);
-      dependencies.voicemailDropAgent.checkReadiness.mockResolvedValue(false);
+      const drop = jest.fn(async () => true);
+      view.setCxAgentDropHandler(drop);
+      dependencies.voicemailDropAgent.getAnnouncementExtensionNumber.mockResolvedValue(null);
       await view.openForCxCall('cx-call', bothSources);
 
-      await expect(view._dropMessage(agentItem)).resolves.toBe('agentNotReady');
+      await expect(view._dropMessage(agentItem)).resolves.toBe('agentMessageUnavailable');
 
-      expect(transfer).not.toHaveBeenCalled();
-      expect(dependencies.toast.success).not.toHaveBeenCalled();
+      expect(drop).not.toHaveBeenCalled();
     });
 
     test.each([
-      ['RingCX refuses the transfer', jest.fn(async () => false)],
-      ['the transfer throws', jest.fn(async () => { throw new Error('refused'); })],
+      ['the wait does not start', jest.fn(async () => false)],
+      ['the drop throws', jest.fn(async () => { throw new Error('refused'); })],
       ['no RingCX chunk handles it', null],
-    ])('keeps the agent on the call when %s', async (_name, transfer) => {
+    ])('keeps the picker open when %s', async (_name, drop) => {
       const { dependencies, view } = createView();
-      view.setCxAgentTransferHandler(transfer);
+      view.setCxAgentDropHandler(drop);
       await view.openForCxCall('cx-call', bothSources);
 
       await expect(view._dropMessage(agentItem)).resolves.toBe('dropFailed');
 
-      expect(dependencies.toast.success).not.toHaveBeenCalled();
       expect(dependencies.sideWidgetView.closeContent).not.toHaveBeenCalled();
     });
 
     test('still plays a local message on the CX voice channel', async () => {
       const { dependencies, view } = createView();
       const dropLocal = jest.fn(async () => true);
-      const transfer = jest.fn(async () => true);
+      const dropCloud = jest.fn(async () => true);
       view.setCxDropHandler(dropLocal);
-      view.setCxAgentTransferHandler(transfer);
+      view.setCxAgentDropHandler(dropCloud);
       await view.openForCxCall('cx-call', bothSources);
 
       await expect(view._dropMessage(localItem)).resolves.toBeNull();
 
       expect(dropLocal).toHaveBeenCalledWith('cx-call', 'message');
-      expect(transfer).not.toHaveBeenCalled();
+      expect(dropCloud).not.toHaveBeenCalled();
       expect(dependencies.voicemailDropAgent.checkReadiness).not.toHaveBeenCalled();
     });
   });

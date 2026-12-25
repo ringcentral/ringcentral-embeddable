@@ -24,26 +24,35 @@ export function parseMaxAgeMs(cacheControl: string | null): number {
   return Math.min(seconds, MAX_MAX_AGE_SECONDS) * 1000;
 }
 
+/** The numbers go into a SIP transfer: accept digits only. */
+const isExtensionNumber = (value: unknown): value is string =>
+  typeof value === 'string' && EXTENSION_NUMBER_PATTERN.test(value);
+
 function toTarget(record: unknown): VoicemailDropAgentTarget | null {
   if (!record || typeof record !== 'object') return null;
-  const { messageId, label, durationSeconds, extensionNumber } =
-    record as Record<string, unknown>;
+  const {
+    messageId,
+    label,
+    durationSeconds,
+    extensionNumber,
+    announcementExtensionNumber,
+  } = record as Record<string, unknown>;
   if (typeof messageId !== 'string' || !messageId) return null;
   if (typeof label !== 'string' || !label) return null;
-  // The number goes into a SIP transfer: accept digits only.
-  if (
-    typeof extensionNumber !== 'string' ||
-    !EXTENSION_NUMBER_PATTERN.test(extensionNumber)
-  ) {
+  const announced = isExtensionNumber(announcementExtensionNumber);
+  // Without an instance number the message is client-only and needs the
+  // other one; a malformed number is never taken for a missing one.
+  if (extensionNumber === undefined ? !announced : !isExtensionNumber(extensionNumber)) {
     return null;
   }
   return {
     messageId,
     label,
-    extensionNumber,
+    ...(isExtensionNumber(extensionNumber) ? { extensionNumber } : {}),
     ...(typeof durationSeconds === 'number' && durationSeconds >= 0
       ? { durationSeconds }
       : {}),
+    ...(announced ? { announcementExtensionNumber } : {}),
   };
 }
 

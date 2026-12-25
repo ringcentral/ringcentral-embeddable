@@ -84,6 +84,45 @@ describe('voicemail drop agent helpers', () => {
     });
   });
 
+  test('reads the announcement extension, digits only', () => {
+    const list = parseDropTargetList(
+      {
+        available: true,
+        records: [
+          { ...target, announcementExtensionNumber: '9001' },
+          { ...target, messageId: 'm2', announcementExtensionNumber: 'sip:9002@example.test' },
+        ],
+      },
+      60000,
+    );
+    expect(list.targets).toEqual([
+      { ...target, announcementExtensionNumber: '9001' },
+      { ...target, messageId: 'm2' },
+    ]);
+  });
+
+  test('CM10: keeps a message without an instance number when it has an announcement extension', () => {
+    const list = parseDropTargetList(
+      {
+        available: true,
+        records: [
+          { messageId: 'm1', label: 'Client only', announcementExtensionNumber: '9001' },
+          { messageId: 'm2', label: 'No number' },
+          {
+            messageId: 'm3',
+            label: 'Malformed',
+            extensionNumber: 'sip:8003@example.test',
+            announcementExtensionNumber: '9003',
+          },
+        ],
+      },
+      60000,
+    );
+    expect(list.targets).toEqual([
+      { messageId: 'm1', label: 'Client only', announcementExtensionNumber: '9001' },
+    ]);
+  });
+
   describe('checkReadiness', () => {
     afterEach(() => {
       delete global.fetch;
@@ -285,6 +324,24 @@ describe('VoicemailDropAgent', () => {
     await agent.fetchTargets();
     expect(global.fetch).not.toHaveBeenCalled();
     expect(agent.listStatus).toBe('idle');
+  });
+
+  test('C8: always reloads the list for the announcement extension', async () => {
+    const announced = { ...target, announcementExtensionNumber: '9001' };
+    global.fetch = jest.fn(async () => listResponse([announced]));
+    const { agent } = createAgent();
+    await agent.fetchTargets();
+    await expect(agent.getAnnouncementExtensionNumber('m1')).resolves.toBe('9001');
+
+    // Replacing the audio changes the number while the list is still fresh.
+    global.fetch = jest.fn(async () =>
+      listResponse([{ ...announced, announcementExtensionNumber: '9002' }]),
+    );
+    await expect(agent.getAnnouncementExtensionNumber('m1')).resolves.toBe('9002');
+
+    await expect(agent.getAnnouncementExtensionNumber('gone')).resolves.toBeNull();
+    global.fetch = jest.fn(async () => listResponse([target]));
+    await expect(agent.getAnnouncementExtensionNumber('m1')).resolves.toBeNull();
   });
 
   test('C2: a transfer target comes from a fresh list', async () => {

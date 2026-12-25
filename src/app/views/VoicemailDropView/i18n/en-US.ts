@@ -1,5 +1,6 @@
 export default {
   voicemailDrop: 'Voicemail drop',
+  takeOver: 'Take over',
   close: 'Close voicemail drop',
   back: 'Back',
   pickerInfo:
@@ -61,6 +62,6 @@ export default {
     'Cloud messages are not set up for your account. Ask your admin.',
   refreshCloudMessages: 'Refresh cloud messages',
   retry: 'Retry',
-  silenceDurationLocalOnly:
-    'Applies to local messages. Your admin sets it for cloud messages.',
+  silenceDurationScope:
+    'Applies when this app listens for the greeting: local messages, RingCX calls, and cloud messages without cloud detection. Your admin sets it for the others.',
 } as const;

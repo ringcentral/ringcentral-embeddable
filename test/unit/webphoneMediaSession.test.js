@@ -584,6 +584,19 @@ describe('kept voice channel (RingCX offhook session)', () => {
     expect(audio.srcObject).toBe(remote);
   });
 
+  it('can turn the speaker off and still give the channel back', async () => {
+    const { session, micTrack, remote, audio, noiseReduction } = await setUp();
+
+    await session.stopSessionAudio({ keepVoiceChannel: true, keepSpeaker: false });
+    expect(micTrack.enabled).toBe(false);
+    expect(audio.srcObject).toBeNull();
+    expect(noiseReduction.reset).not.toHaveBeenCalled();
+
+    await session.restoreVoiceChannel();
+    expect(micTrack.enabled).toBe(true);
+    expect(audio.srcObject).toBe(remote);
+  });
+
   it('keeps the old behaviour without the option', async () => {
     const { session, micTrack, audio, noiseReduction } = await setUp();
 

@@ -193,6 +193,7 @@ function getCallStatus(webphoneState?: string) {
 export function isDroppingVoicemail(dropStatus?: string) {
   return (
     dropStatus === voicemailDropStatus.waitingForGreetingEnd ||
+    dropStatus === voicemailDropStatus.greetingEnded ||
     dropStatus === voicemailDropStatus.sending ||
     dropStatus === voicemailDropStatus.finished ||
     dropStatus === voicemailDropStatus.terminated ||

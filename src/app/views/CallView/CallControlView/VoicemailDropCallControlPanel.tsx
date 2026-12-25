@@ -13,6 +13,7 @@ import {
 } from '@ringcentral/spring-ui';
 import React, { type FC, useMemo } from 'react';
 
+import { isDroppingVoicemail } from '../../../services/WebphoneV2/webphoneHelper';
 import voicemailDropI18n from '../../VoicemailDropView/i18n';
 
 import { splitCallActions } from './CallControl.helper';
@@ -29,19 +30,27 @@ function useEmbeddableCallActionButtons(props: CallControlViewPanelProps) {
     isConferenceCall: Boolean(call.isConferenceCall),
   });
 
+  // During a drop the action stays enabled only when the rep can stop it.
+  const dropping = isDroppingVoicemail(
+    (call as { webphoneSession?: { voicemailDropStatus?: string } })
+      .webphoneSession?.voicemailDropStatus,
+  );
+
   return useMemo(
     () =>
       callActions.map((action) =>
         action.actionType === 'voicemail'
           ? {
               ...action,
-              label: t('voicemailDrop'),
+              label: t(
+                dropping && !action.disabled ? 'takeOver' : 'voicemailDrop',
+              ),
               color: 'secondary' as const,
               variant: 'outlined' as const,
             }
           : action,
       ),
-    [callActions, t],
+    [callActions, dropping, t],
   );
 }
 
