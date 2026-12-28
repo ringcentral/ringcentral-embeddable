@@ -321,6 +321,14 @@ hide:
         </span>
         <button class="rcb-toggle off" data-on-param="enableVoicemailDrop" data-on-val="1" onclick="rcbToggle(this)"></button>
       </div>
+      <div class="rcb-toggle-row" data-only-in="3.1.x" data-requires="enableSideWidget">
+        <span class="rcb-toggle-label">
+          Cloud voicemail drop <span class="rcb-badge-new">3.1.x</span>
+          <i class="rcb-help" data-tip="Lets users drop the messages their admin set up in the Voicemail Drop Agent service. Requires Call widgets (side widget). For RingCX calls, also turn on RingCX contact center.">?</i>
+          <small>Experimental, messages managed by an admin</small>
+        </span>
+        <button class="rcb-toggle off" data-on-param="enableVoicemailDropAgent" data-on-val="1" onclick="rcbToggle(this)"></button>
+      </div>
       <div class="rcb-toggle-row">
         <span class="rcb-toggle-label">
           Audio init prompt
