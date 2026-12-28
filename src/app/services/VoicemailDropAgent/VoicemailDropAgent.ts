@@ -25,6 +25,8 @@ import {
   LIST_TIMEOUT_MS,
   parseDropTargetList,
   parseMaxAgeMs,
+  READINESS_TIMEOUT_MS,
+  READINESS_WITH_FALLBACK_TIMEOUT_MS,
 } from './voicemailDropAgentHelper';
 
 /**
@@ -208,12 +210,18 @@ export class VoicemailDropAgent extends RcModule {
   /**
    * Whether the media agent can take a call now. Ask immediately before every
    * transfer and transfer only on true (C6): a call transferred to an agent
-   * that is down, draining, or full is ended by RingCentral.
+   * that is down, draining, or full is ended by RingCentral. With
+   * `hasFallback` the answer comes sooner, so that little greeting is missed.
    */
-  async checkReadiness(): Promise<boolean> {
+  async checkReadiness({
+    hasFallback = false,
+  }: { hasFallback?: boolean } = {}): Promise<boolean> {
     const readinessUrl = getReadinessUrl();
     if (!readinessUrl) return false;
-    return checkReadiness(readinessUrl);
+    return checkReadiness(
+      readinessUrl,
+      hasFallback ? READINESS_WITH_FALLBACK_TIMEOUT_MS : READINESS_TIMEOUT_MS,
+    );
   }
 
   private _startRefreshing(): void {

@@ -363,6 +363,32 @@ describe('VoicemailDropAgent', () => {
     await expect(agent.getAnnouncementExtensionNumber('m1')).resolves.toBeNull();
   });
 
+  test.each([
+    ['1.2 s when this app can listen instead', { hasFallback: true }, 1200],
+    ['2 s otherwise', undefined, 2000],
+  ])('C6: gives up on the readiness check after %s', async (_name, options, timeoutMs) => {
+    const { agent } = createAgent();
+    jest.useFakeTimers();
+    try {
+      global.fetch = jest.fn(
+        (_url, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      );
+      let answer;
+      void agent.checkReadiness(options).then((ready) => {
+        answer = ready;
+      });
+      await jest.advanceTimersByTimeAsync(timeoutMs - 1);
+      expect(answer).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(answer).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('C2: a transfer target comes from a fresh list', async () => {
     const { agent } = createAgent();
     await agent.fetchTargets();

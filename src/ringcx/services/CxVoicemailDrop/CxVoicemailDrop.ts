@@ -55,7 +55,7 @@ const buildRingExDestination = (
  * CX call is cold-transferred to the RingEX announcement extension that plays
  * the message, and the agent is free (`plans/voicemail-drop-agent`, RingCX
  * calls). When the service can hear RingCX calls itself, the call is
- * cold-transferred to it at once instead.
+ * cold-transferred to it at once instead, unless the service is busy.
  */
 @injectable({
   name: 'CxVoicemailDrop',

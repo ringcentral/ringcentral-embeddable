@@ -44,7 +44,7 @@ import { t } from './i18n';
 /** What the picker tells the rep when a cloud drop did not transfer. */
 const AGENT_FAILURES: Readonly<
   Record<
-    Exclude<VoicemailDropAgentOutcome, 'transferred'>,
+    Exclude<VoicemailDropAgentOutcome, 'transferred' | 'clientDetection'>,
     VoicemailDropFailure
   >
 > = {
@@ -80,6 +80,13 @@ interface AgentRoute {
   numberOf: (target: VoicemailDropAgentTarget) => string | undefined;
   /** Sends the call there; resolves to whether it went. */
   transfer: (extensionNumber: string) => Promise<boolean>;
+  /**
+   * Listens for the greeting end here and then transfers to the announcement
+   * extension, for when the service cannot take the call.
+   */
+  detectHere: () => Promise<VoicemailDropFailure | null>;
+  /** What the rep is told then. */
+  detectHereNotice: string;
 }
 
 /** The message sources a RingCX call can drop, as its chunk reported them. */
@@ -260,14 +267,17 @@ export class VoicemailDropView extends RcViewModule {
     }
     if (item.source === 'agent') {
       const target = await this._voicemailDropAgent.getFreshTarget(item.id);
-      if (target && !target.extensionNumber) {
-        return this._dropClientOnlyMessage(sessionId, item.id);
-      }
-      const failure = await this._dropAgentMessage(item.id, {
-        numberOf: ({ extensionNumber }) => extensionNumber,
-        transfer: (extensionNumber) =>
-          this._transferWebphoneCall(sessionId, extensionNumber),
-      });
+      const detectHere = () => this._dropClientOnlyMessage(sessionId, item.id);
+      const failure =
+        target && !target.extensionNumber
+          ? await detectHere()
+          : await this._dropAgentMessage(item.id, {
+              numberOf: ({ extensionNumber }) => extensionNumber,
+              transfer: (extensionNumber) =>
+                this._transferWebphoneCall(sessionId, extensionNumber),
+              detectHere,
+              detectHereNotice: t('agentBusyDetectingHere'),
+            });
       if (!failure) this._router.push('/dialer');
       return failure;
     }
@@ -313,6 +323,8 @@ export class VoicemailDropView extends RcViewModule {
               transferNow: true,
             }),
           ),
+        detectHere: () => this._dropAgentMessageOnCxCall(cxCallId, item.id),
+        detectHereNotice: t('agentBusyDetectingHereCx'),
       });
     }
     const dropped = await this._dropCxMessage(cxCallId, item.id);
@@ -372,7 +384,6 @@ export class VoicemailDropView extends RcViewModule {
       return 'dropFailed';
     }
     void this.close();
-    this._router.push('/dialer');
     return null;
   }
 
@@ -380,15 +391,24 @@ export class VoicemailDropView extends RcViewModule {
    * Hands the call to the Voicemail Drop Agent service. The rep is off the
    * call once the transfer is accepted; the service plays the message when
    * the greeting ends, so the rep is told it is being delivered, not that it
-   * was.
+   * was. When the service cannot take the call, this app does the waiting.
    */
   private async _dropAgentMessage(
     messageId: string,
     route: AgentRoute,
   ): Promise<VoicemailDropFailure | null> {
     const outcome = await this._transferToAgent(messageId, route);
+    if (outcome === 'notReady') {
+      const failure = await route.detectHere();
+      this._trackAgentTransfer(failure ? 'notReady' : 'clientDetection');
+      if (!failure) {
+        this._toast.info({ message: route.detectHereNotice });
+        return null;
+      }
+      return failure === 'dropFailed' ? AGENT_FAILURES.notReady : failure;
+    }
     this._trackAgentTransfer(outcome);
-    if (outcome !== 'transferred') {
+    if (outcome !== 'transferred' && outcome !== 'clientDetection') {
       return AGENT_FAILURES[outcome];
     }
     this._toast.success({ message: t('agentDropStarted') });
@@ -409,7 +429,9 @@ export class VoicemailDropView extends RcViewModule {
     if (!extensionNumber) {
       return 'messageUnavailable';
     }
-    const ready = await this._voicemailDropAgent.checkReadiness();
+    const ready = await this._voicemailDropAgent.checkReadiness({
+      hasFallback: Boolean(target.announcementExtensionNumber),
+    });
     if (!ready) {
       return 'notReady';
     }

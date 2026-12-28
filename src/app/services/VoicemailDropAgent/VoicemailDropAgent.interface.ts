@@ -42,6 +42,8 @@ export type VoicemailDropAgentOutcome =
   | 'transferred'
   /** The media agent is down, draining, or full: nothing was transferred. */
   | 'notReady'
+  /** As `notReady`, but this app now listens for the greeting instead. */
+  | 'clientDetection'
   /** The message is no longer droppable. */
   | 'messageUnavailable'
   | 'transferFailed';
