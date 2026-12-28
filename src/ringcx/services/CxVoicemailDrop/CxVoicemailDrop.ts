@@ -10,7 +10,10 @@ import {
   state,
 } from '@ringcentral-integration/next-core';
 
-import type { CxHostIntegration } from '../../../app/services/RingCX/RingCX.interface';
+import type {
+  CxHostIntegration,
+  CxVoicemailDropAgentOptions,
+} from '../../../app/services/RingCX/RingCX.interface';
 import type { VoicemailDropStatusDetails } from '../../../app/services/VoicemailDrop/VoicemailDrop.interface';
 import type { Webphone } from '../../../app/services/WebphoneV2';
 import {
@@ -51,7 +54,8 @@ const buildRingExDestination = (
  * on that session too, but plays nothing from it: once the greeting ends, the
  * CX call is cold-transferred to the RingEX announcement extension that plays
  * the message, and the agent is free (`plans/voicemail-drop-agent`, RingCX
- * calls).
+ * calls). When the service can hear RingCX calls itself, the call is
+ * cold-transferred to it at once instead, unless the service is busy.
  */
 @injectable({
   name: 'CxVoicemailDrop',
@@ -90,8 +94,9 @@ class CxVoicemailDrop extends RcModule {
     this._host?.setVoicemailDropHandler((cxCallId, messageId) =>
       this.dropVoicemail(cxCallId, messageId),
     );
-    this._host?.setVoicemailDropAgentHandler((cxCallId, extensionNumber) =>
-      this.dropAgentMessage(cxCallId, extensionNumber),
+    this._host?.setVoicemailDropAgentHandler(
+      (cxCallId, extensionNumber, options) =>
+        this.dropAgentMessage(cxCallId, extensionNumber, options),
     );
     // Call events only fire where the CX SDK runs, the server.
     this.cxPresence.onCallEnded((call) => {
@@ -183,13 +188,17 @@ class CxVoicemailDrop extends RcModule {
   /**
    * Drops a cloud message, then opens the disposition as {@link dropVoicemail}
    * does.
-   * @returns whether the wait for the greeting started
+   * @returns whether the wait for the greeting started or, with `transferNow`,
+   * whether RingCX accepted the transfer
    */
   async dropAgentMessage(
     cxCallId: string,
     extensionNumber: string,
+    { transferNow = false }: CxVoicemailDropAgentOptions = {},
   ): Promise<boolean> {
-    const started = await this.startAgentDrop(cxCallId, extensionNumber);
+    const started = transferNow
+      ? await this.transferToAgent(cxCallId, extensionNumber)
+      : await this.startAgentDrop(cxCallId, extensionNumber);
     if (started) {
       this._showDispositionInSidePanel(cxCallId);
     }
@@ -230,6 +239,42 @@ class CxVoicemailDrop extends RcModule {
       this._endAgentDrop(cxCallId);
     }
     return started;
+  }
+
+  /**
+   * Hands the call to the service's media agent, which hears the greeting and
+   * plays the message. Nothing was silenced, so a refused transfer leaves the
+   * agent on the call as it was; the picker tells them.
+   */
+  @delegate('server')
+  async transferToAgent(
+    cxCallId: string,
+    extensionNumber: string,
+  ): Promise<boolean> {
+    const mainNumber = this._host?.ringExMainNumber;
+    if (
+      !mainNumber ||
+      !this._canDropAgent() ||
+      !this._isDroppableCall(cxCallId)
+    ) {
+      return false;
+    }
+    // Shown as running, so that the call cannot be dropped twice meanwhile.
+    this._setDropStatus(cxCallId, voicemailDropStatus.greetingEnded, {
+      now: Date.now(),
+    });
+    try {
+      await this.cxClient.coldTransferCall({
+        dialDest: buildRingExDestination(mainNumber, extensionNumber),
+      });
+      this._notifyHost(cxCallId, voicemailDropStatus.finished);
+      return true;
+    } catch (error) {
+      this.logger.warn('CX voicemail drop transfer failed', error);
+      return false;
+    } finally {
+      this._setDropStatus(cxCallId, null);
+    }
   }
 
   /**

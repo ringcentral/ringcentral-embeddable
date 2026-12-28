@@ -56,6 +56,10 @@ export default {
     'Voicemail drop is unavailable right now. You are still on the call.',
   agentMessageUnavailable:
     'This message is no longer available. You are still on the call.',
+  agentBusyDetectingHere:
+    'Cloud detection is busy. Keep this app open: it will drop the message when the greeting ends.',
+  agentBusyDetectingHereCx:
+    'Cloud detection is busy. Stay on this call: the message is dropped when the greeting ends.',
   agentDropStarted: 'Your message is being delivered.',
   cloudMessagesInfo: 'Managed by your admin',
   cloudNotSetUp:

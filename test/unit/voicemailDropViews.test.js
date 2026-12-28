@@ -163,7 +163,7 @@ describe('VoicemailDropView', () => {
         getAnnouncementExtensionNumber: jest.fn(async () => '9001'),
         checkReadiness: jest.fn(async () => true),
       },
-      toast: { success: jest.fn() },
+      toast: { success: jest.fn(), info: jest.fn() },
       voicemailDropAgentCall: { start: jest.fn(async () => true) },
       ...overrides,
     };
@@ -292,17 +292,58 @@ describe('VoicemailDropView', () => {
     });
   });
 
-  test('does not transfer when the media agent is not ready', async () => {
-    const { dependencies, view } = createView();
-    dependencies.voicemailDropAgent.checkReadiness.mockResolvedValue(false);
-    view.open('session');
+  describe('when the media agent is not ready', () => {
+    async function openNotReady(announcement = '9001') {
+      const context = createView();
+      const { voicemailDropAgent } = context.dependencies;
+      voicemailDropAgent.checkReadiness.mockResolvedValue(false);
+      voicemailDropAgent.getAnnouncementExtensionNumber.mockResolvedValue(announcement);
+      voicemailDropAgent.getFreshTarget.mockResolvedValue(
+        announcement ? { ...target, announcementExtensionNumber: announcement } : target,
+      );
+      await context.view.open('session');
+      return context;
+    }
 
-    await expect(view._dropMessage(agentItem)).resolves.toBe('agentNotReady');
+    test('C6: listens for the greeting here instead, and says so', async () => {
+      const { dependencies, handle, view } = await openNotReady();
 
-    expect(dependencies.webphone.transfer).not.toHaveBeenCalled();
-    expect(dependencies.toast.success).not.toHaveBeenCalled();
-    expect(dependencies.sideWidgetView.closeContent).not.toHaveBeenCalled();
-    expect(dependencies.router.push).not.toHaveBeenCalled();
+      await expect(view._dropMessage(agentItem)).resolves.toBeNull();
+
+      expect(dependencies.voicemailDropAgent.checkReadiness).toHaveBeenCalledWith({
+        hasFallback: true,
+      });
+      expect(dependencies.voicemailDropAgentCall.start).toHaveBeenCalledWith('session', '9001');
+      // Never to the service, which cannot take it.
+      expect(dependencies.webphone.transfer).not.toHaveBeenCalled();
+      expect(dependencies.toast.info).toHaveBeenCalledWith({ message: 'agentBusyDetectingHere' });
+      expect(dependencies.toast.success).not.toHaveBeenCalled();
+      expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
+      expect(dependencies.router.push.mock.calls).toEqual([['/dialer']]);
+    });
+
+    test('leaves the rep on the call when listening does not start', async () => {
+      const { dependencies, view } = await openNotReady();
+      dependencies.voicemailDropAgentCall.start.mockResolvedValue(false);
+
+      await expect(view._dropMessage(agentItem)).resolves.toBe('agentNotReady');
+
+      expect(dependencies.toast.info).not.toHaveBeenCalled();
+      expect(dependencies.sideWidgetView.closeContent).not.toHaveBeenCalled();
+      expect(dependencies.router.push).not.toHaveBeenCalled();
+    });
+
+    test('drops nothing when the message has no announcement extension', async () => {
+      const { dependencies, view } = await openNotReady(null);
+
+      await expect(view._dropMessage(agentItem)).resolves.toBe('agentMessageUnavailable');
+
+      expect(dependencies.voicemailDropAgent.checkReadiness).toHaveBeenCalledWith({
+        hasFallback: false,
+      });
+      expect(dependencies.voicemailDropAgentCall.start).not.toHaveBeenCalled();
+      expect(dependencies.webphone.transfer).not.toHaveBeenCalled();
+    });
   });
 
   test('does not transfer to a message the fresh list no longer has', async () => {
@@ -501,6 +542,66 @@ describe('VoicemailDropView', () => {
       expect(dependencies.toast.success).not.toHaveBeenCalled();
       expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
       expect(dependencies.router.push).not.toHaveBeenCalled();
+    });
+
+    describe('C9: when the service can hear RingCX calls', () => {
+      const onSip = {
+        messageId: 'cloud',
+        label: 'Cloud',
+        ringCxExtensionNumber: '8001',
+        announcementExtensionNumber: '9001',
+      };
+      async function openOnSip(drop = jest.fn(async () => true)) {
+        const context = createView();
+        context.dependencies.voicemailDropAgent.getFreshTarget.mockResolvedValue(onSip);
+        context.view.setCxAgentDropHandler(drop);
+        await context.view.openForCxCall('cx-call', bothSources);
+        return { ...context, drop };
+      }
+
+      test('transfers at once to the service, after its readiness check', async () => {
+        const { dependencies, drop, handle, view } = await openOnSip();
+
+        await expect(view._dropMessage(agentItem)).resolves.toBeNull();
+
+        expect(dependencies.voicemailDropAgent.checkReadiness).toHaveBeenCalledTimes(1);
+        expect(drop.mock.calls).toEqual([['cx-call', '8001', { transferNow: true }]]);
+        expect(dependencies.toast.success).toHaveBeenCalledTimes(1);
+        expect(dependencies.sideWidgetView.closeContent).toHaveBeenCalledWith(handle, undefined);
+        // The agent stays on the CX call page for the disposition.
+        expect(dependencies.router.push).not.toHaveBeenCalled();
+      });
+
+      test('C6: listens for the greeting here when the service is not ready', async () => {
+        const { dependencies, drop, view } = await openOnSip();
+        dependencies.voicemailDropAgent.checkReadiness.mockResolvedValue(false);
+
+        await expect(view._dropMessage(agentItem)).resolves.toBeNull();
+
+        // To the announcement, after the greeting; never to the service.
+        expect(drop.mock.calls).toEqual([['cx-call', '9001']]);
+        expect(dependencies.toast.info).toHaveBeenCalledWith({ message: 'agentBusyDetectingHereCx' });
+        expect(dependencies.toast.success).not.toHaveBeenCalled();
+        expect(dependencies.router.push).not.toHaveBeenCalled();
+      });
+
+      test('says the service is not ready when listening does not start either', async () => {
+        const { dependencies, view } = await openOnSip(jest.fn(async () => false));
+        dependencies.voicemailDropAgent.checkReadiness.mockResolvedValue(false);
+
+        await expect(view._dropMessage(agentItem)).resolves.toBe('agentNotReady');
+
+        expect(dependencies.toast.info).not.toHaveBeenCalled();
+      });
+
+      test('keeps the picker open when RingCX refuses the transfer', async () => {
+        const { dependencies, view } = await openOnSip(jest.fn(async () => false));
+
+        await expect(view._dropMessage(agentItem)).resolves.toBe('dropFailed');
+
+        expect(dependencies.sideWidgetView.closeContent).not.toHaveBeenCalled();
+        expect(dependencies.toast.success).not.toHaveBeenCalled();
+      });
     });
 
     test('does not start when the message has no announcement extension now', async () => {

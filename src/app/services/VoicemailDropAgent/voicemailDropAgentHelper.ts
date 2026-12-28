@@ -10,6 +10,12 @@ const MAX_MAX_AGE_SECONDS = 300;
 /** How long to wait for the readiness check before giving up (C6). */
 export const READINESS_TIMEOUT_MS = 2000;
 /**
+ * The same when this app can listen for the greeting itself instead. Shorter,
+ * since a beep during the check is missed; long enough for a new connection
+ * from another continent.
+ */
+export const READINESS_WITH_FALLBACK_TIMEOUT_MS = 1200;
+/**
  * How long to wait for the drop-target list. Loads share one request, so a
  * request that never answered would hold every later load and drop.
  */
@@ -35,6 +41,7 @@ function toTarget(record: unknown): VoicemailDropAgentTarget | null {
     label,
     durationSeconds,
     extensionNumber,
+    ringCxExtensionNumber,
     announcementExtensionNumber,
   } = record as Record<string, unknown>;
   if (typeof messageId !== 'string' || !messageId) return null;
@@ -49,6 +56,9 @@ function toTarget(record: unknown): VoicemailDropAgentTarget | null {
     messageId,
     label,
     ...(isExtensionNumber(extensionNumber) ? { extensionNumber } : {}),
+    ...(isExtensionNumber(ringCxExtensionNumber)
+      ? { ringCxExtensionNumber }
+      : {}),
     ...(typeof durationSeconds === 'number' && durationSeconds >= 0
       ? { durationSeconds }
       : {}),

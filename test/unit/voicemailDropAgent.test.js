@@ -101,6 +101,25 @@ describe('voicemail drop agent helpers', () => {
     ]);
   });
 
+  test('C9: reads the RingCX transfer number, digits only, beside the announcement extension', () => {
+    const onSip = { messageId: 'm1', label: 'SIP', announcementExtensionNumber: '9001' };
+    const list = parseDropTargetList(
+      {
+        available: true,
+        records: [
+          { ...onSip, ringCxExtensionNumber: '8001' },
+          { ...onSip, messageId: 'm2', ringCxExtensionNumber: 'sip:8002@example.test' },
+        ],
+      },
+      60000,
+    );
+    // No RingEX number: such a call is dropped with this app's own detection.
+    expect(list.targets).toEqual([
+      { ...onSip, ringCxExtensionNumber: '8001' },
+      { ...onSip, messageId: 'm2' },
+    ]);
+  });
+
   test('CM10: keeps a message without an instance number when it has an announcement extension', () => {
     const list = parseDropTargetList(
       {
@@ -342,6 +361,32 @@ describe('VoicemailDropAgent', () => {
     await expect(agent.getAnnouncementExtensionNumber('gone')).resolves.toBeNull();
     global.fetch = jest.fn(async () => listResponse([target]));
     await expect(agent.getAnnouncementExtensionNumber('m1')).resolves.toBeNull();
+  });
+
+  test.each([
+    ['1.2 s when this app can listen instead', { hasFallback: true }, 1200],
+    ['2 s otherwise', undefined, 2000],
+  ])('C6: gives up on the readiness check after %s', async (_name, options, timeoutMs) => {
+    const { agent } = createAgent();
+    jest.useFakeTimers();
+    try {
+      global.fetch = jest.fn(
+        (_url, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      );
+      let answer;
+      void agent.checkReadiness(options).then((ready) => {
+        answer = ready;
+      });
+      await jest.advanceTimersByTimeAsync(timeoutMs - 1);
+      expect(answer).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(answer).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('C2: a transfer target comes from a fresh list', async () => {
