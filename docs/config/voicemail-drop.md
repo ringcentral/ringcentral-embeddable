@@ -153,6 +153,20 @@ Limits:
 - The widget loads the list with the user's RingCentral access token and keeps it in memory only. On an account where the admin has not set up the service, the drop button is hidden and the settings page says so.
 - The "Silence before sending" setting applies to local messages only. For cloud messages, the account admin sets it in the service.
 
+### Turn local messages on or off at run time
+
+Send `voicemailDrop` in the same way, for example when an account admin doesn't want users to drop messages of their own. It overrides `enableVoicemailDrop`:
+
+```js
+document.querySelector("#rc-widget-adapter-frame").contentWindow.postMessage({
+  type: 'rc-adapter-update-features-flags',
+  voicemailDrop: false, // true turns local messages on
+  voicemailDropAgent: true, // send both: each message replaces the earlier ones
+}, '*');
+```
+
+When it is off, the widget hides local messages but keeps them, so they are back when it is turned on again. Cloud messages are not affected.
+
 ### Cloud and local messages together
 
 Set both `enableVoicemailDrop=1` and `enableVoicemailDropAgent=1` to offer both. The settings page and the message list on a call show one list, cloud messages first, each tagged **Cloud** or **Local**. The tag tells the user what happens: a cloud message takes the call over, a local message plays from the widget.
